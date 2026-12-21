@@ -5,6 +5,7 @@ import { ApplicationStatus } from '@sherpa/shared';
 import { DriverGroupService } from '../messaging/driver-group.service';
 import { DeliveryStatus, Role } from '@sherpa/shared';
 import { Roles } from '../auth/decorators';
+import { barbadosDate } from '../common/local-date';
 import {
   Application,
   ApprovalStage,
@@ -361,7 +362,7 @@ export class OverviewController {
     @Query('driverId') driverId?: string,
     @Query('groupId') groupId?: string,
   ) {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = barbadosDate();
     const fromStr = from || today;
     const toStr = to || today;
 

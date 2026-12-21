@@ -1892,6 +1892,18 @@ function DriverStatsPanel({ driverId, name, sub, role, onClose, onSaved }: { dri
   const [msgNote, setMsgNote] = useState('');
   const canEdit = role === 'admin' || role === 'security_officer';
   const canMessage = role === 'admin' || role === 'dispatcher';
+  // dispatchers can't open the full editor, but can reset a driver's password
+  const canSetPw = role === 'dispatcher';
+  const [pwOpen, setPwOpen] = useState(false);
+  const [pw, setPw] = useState('');
+  const [pwBusy, setPwBusy] = useState(false);
+  const [pwNote, setPwNote] = useState('');
+  const savePw = async () => {
+    if (pw.trim().length < 6) { setPwNote(t('Mínimo 6 caracteres.', 'At least 6 characters.')); return; }
+    setPwBusy(true); setPwNote('');
+    try { await api.setDriverPassword(driverId, pw.trim()); setPw(''); setPwNote(t('Contraseña actualizada ✓', 'Password updated ✓')); }
+    catch (e: any) { setPwNote(e.message); } finally { setPwBusy(false); }
+  };
 
   const sendMsg = async () => {
     if (!msgText.trim()) return;
@@ -1938,7 +1950,20 @@ function DriverStatsPanel({ driverId, name, sub, role, onClose, onSaved }: { dri
             💬 {t('Mensaje', 'Message')}
           </button>
         )}
+        {canSetPw && (
+          <button className="btn btn-ghost" style={{ padding: '5px 12px', fontSize: 12.5 }} onClick={() => { setPwOpen((o) => !o); setPwNote(''); }}>
+            🔑 {t('Contraseña', 'Password')}
+          </button>
+        )}
       </div>
+      {pwOpen && canSetPw && (
+        <div style={{ marginTop: 10, padding: 12, background: 'var(--surface-2)', borderRadius: 10 }}>
+          <div style={{ fontSize: 11.5, color: 'var(--ink-500)', marginBottom: 8 }}>{t('Nueva contraseña (ingreso con celular + contraseña).', 'New password (driver signs in with mobile + password).')}</div>
+          <input className="input" type="text" autoComplete="off" value={pw} onChange={(e) => setPw(e.target.value)} placeholder={t('Mín. 6 caracteres', 'Min. 6 characters')} style={{ width: '100%', marginBottom: 8 }} />
+          {pwNote && <div style={{ fontSize: 12, color: 'var(--ink-600)', marginBottom: 8 }}>{pwNote}</div>}
+          <button className="btn btn-primary btn-block" disabled={pwBusy || pw.trim().length < 6} onClick={savePw}>{pwBusy ? '…' : t('Cambiar contraseña', 'Set password')}</button>
+        </div>
+      )}
       {msgOpen && canMessage && (
         <div style={{ marginTop: 10, padding: 12, background: 'var(--surface-2)', borderRadius: 10 }}>
           <textarea className="textarea" rows={3} value={msgText} onChange={(e) => setMsgText(e.target.value)}

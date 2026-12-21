@@ -716,23 +716,36 @@ function DaySheet() {
   const [f, setF] = useState<any>({});
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState<{ type: 'err' | 'warn' | 'ok'; text: string } | null>(null);
-  const load = () => api.getDay().then(setDay).catch(() => {});
-  useEffect(() => { load(); }, []);
+  // which day-sheet is open: undefined = server default (today in Barbados, or
+  // yesterday's still-open route); drivers can also pick a date explicitly.
+  const [sheetDate, setSheetDate] = useState<string | undefined>(undefined);
+  const load = () => api.getDay(sheetDate).then(setDay).catch(() => {});
+  // after a save, stay on the sheet just edited (don't jump back to "today")
+  const reloadSaved = async () => { setDay(await api.getDay(dateOf)); setSheetDate(dateOf); };
+  useEffect(() => { load(); }, [sheetDate]);
   // Barbados (AST, UTC-4, no DST) current date/time, used to prefill check-in.
   const bdDate = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Barbados' }); // YYYY-MM-DD
   const bdTime = () => new Date().toLocaleTimeString('en-GB', { timeZone: 'America/Barbados', hour: '2-digit', minute: '2-digit', hour12: false }); // HH:MM
   const timeOf = (iso?: string) => (iso ? new Date(iso).toLocaleTimeString('en-GB', { timeZone: 'America/Barbados', hour: '2-digit', minute: '2-digit', hour12: false }) : '');
+  const dayOfIso = (iso: string) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'America/Barbados' });
+  const nextDate = (d: string) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + 1); return x.toISOString().slice(0, 10); };
   useEffect(() => {
     if (!day) return;
+    const today = bdDate();
+    const open = !!day.depotDepartureAt && !day.depotReturnAt; // on route, not yet closed
     setF({
       // prefill the arrival (check-in) time with the current Barbados time — editable
       arrival: timeOf(day.depotArrivalAt) || bdTime(), picked: day.packagesPicked ?? '', departure: timeOf(day.depotDepartureAt), startKm: day.startMileage ?? '',
-      ret: timeOf(day.depotReturnAt), endKm: day.endMileage ?? '', success: day.successfulDeliveries ?? '', returned: day.packagesReturned ?? '',
+      // closing an open route: prefill return with the current Barbados time
+      ret: timeOf(day.depotReturnAt) || (open ? bdTime() : ''),
+      // return date defaults to the sheet date, or the next day when finishing after midnight
+      retDate: day.depotReturnAt ? dayOfIso(day.depotReturnAt) : today === nextDate(day.operationalDate) ? today : day.operationalDate,
+      endKm: day.endMileage ?? '', success: day.successfulDeliveries ?? '', returned: day.packagesReturned ?? '',
     });
   }, [day?.operationalDate, day?.exists]);
   const dateOf = day?.operationalDate || bdDate();
   // interpret an entered HH:MM as Barbados local time (UTC-4) regardless of device tz
-  const iso = (tm?: string) => (tm ? new Date(`${dateOf}T${tm}:00-04:00`).toISOString() : undefined);
+  const iso = (tm?: string, date: string = dateOf) => (tm ? new Date(`${date}T${tm}:00-04:00`).toISOString() : undefined);
   const num = (v: any) => (v === '' || v == null ? undefined : Number(v));
   const set = (k: string, v: any) => setF((s: any) => ({ ...s, [k]: v }));
 
@@ -755,8 +768,8 @@ function DaySheet() {
   const checkIn = async () => {
     setBusy('in'); setMsg(null);
     try {
-      await api.dayCheckIn({ depotArrivalAt: iso(f.arrival), packagesPicked: num(f.picked), depotDepartureAt: iso(f.departure), startMileage: num(f.startKm) });
-      await load();
+      await api.dayCheckIn({ operationalDate: dateOf, depotArrivalAt: iso(f.arrival), packagesPicked: num(f.picked), depotDepartureAt: iso(f.departure), startMileage: num(f.startKm) });
+      await reloadSaved();
       if (f.departure) setMsg({ type: 'ok', text: t('Salida registrada · ruta en curso.', 'Departure saved · route in progress.') });
     } catch (e: any) { setMsg({ type: 'err', text: e.message }); } finally { setBusy(''); }
   };
@@ -765,6 +778,11 @@ function DaySheet() {
     setMsg(null);
     const startKm = num(f.startKm), endKm = num(f.endKm);
     const picked = num(f.picked), delivered = num(f.success), returned = num(f.returned);
+    // return must be after departure (returning after midnight → next-day return date)
+    const retIso = iso(f.ret, f.retDate || dateOf), depIso = iso(f.departure);
+    if (retIso && depIso && retIso <= depIso) {
+      setMsg({ type: 'err', text: t('La hora de regreso debe ser posterior a la salida. Si regresaste después de medianoche, cambia la fecha de regreso.', 'Return time must be after the departure time. If you returned after midnight, change the return date.') }); return;
+    }
     // end mileage must be greater than start
     if (endKm != null && startKm != null && endKm <= startKm) {
       setMsg({ type: 'err', text: t('El millaje final debe ser mayor que el inicial.', 'End mileage must be greater than the start mileage.') }); return;
@@ -783,8 +801,8 @@ function DaySheet() {
     }
     setBusy('out');
     try {
-      await api.dayCheckOut({ depotReturnAt: iso(f.ret), endMileage: endKm, successfulDeliveries: delivered, packagesReturned: returned });
-      await load();
+      await api.dayCheckOut({ operationalDate: dateOf, depotReturnAt: retIso, endMileage: endKm, successfulDeliveries: delivered, packagesReturned: returned });
+      await reloadSaved();
       setMsg({ type: 'ok', text: t('Fin del día guardado.', 'End of day saved.') });
     } catch (e: any) { setMsg({ type: 'err', text: e.message }); } finally { setBusy(''); }
   };
@@ -799,8 +817,13 @@ function DaySheet() {
         <span className="eyebrow">{t('Hoja del día', 'Day sheet')}</span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           {day?.status && DAY_STATUS[day.status] && <span className={`badge ${DAY_STATUS[day.status][2]}`}>{lang === 'es' ? DAY_STATUS[day.status][0] : DAY_STATUS[day.status][1]}</span>}
-          <span className="mono" style={{ fontSize: 11, color: 'var(--ink-500)' }}>{dateOf}{day?.deliverySuccess != null ? ` · ${t('éxito', 'success')} ${day.deliverySuccess}%` : ''}</span>
+          {day?.deliverySuccess != null && <span className="mono" style={{ fontSize: 11, color: 'var(--ink-500)' }}>{t('éxito', 'success')} {day.deliverySuccess}%</span>}
         </div>
+      </div>
+      <div style={{ marginTop: 10 }}>
+        <label className="field-label">{t('Fecha de la ruta', 'Route date')}</label>
+        <input className="input mono" type="date" value={dateOf} max={bdDate()}
+          onChange={(e) => { if (e.target.value) { setMsg(null); setSheetDate(e.target.value); } }} />
       </div>
       <div className="eyebrow" style={{ margin: '12px 0 8px', color: 'var(--brand-ink)' }}>{t('Llegada al depósito', 'Depot check-in')}</div>
       {day?.plannedArrivalAt && (
@@ -828,8 +851,10 @@ function DaySheet() {
 
       <div className="eyebrow" style={{ margin: '16px 0 8px', color: 'var(--brand-ink)' }}>{t('Fin del día', 'End of day')}</div>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+        {cell(t('Fecha de regreso', 'Return date'), <input className="input mono" type="date" value={f.retDate ?? dateOf} min={dateOf} max={nextDate(dateOf)} onChange={(e) => set('retDate', e.target.value)} />)}
         {cell(t('Hora de regreso', 'Return time'), timeIn('ret'))}
         {cell(t('Millaje final', 'End mileage'), numIn('endKm'))}
+        <div />
         {cell(t('Paquetes entregados', 'Packages delivered'), numIn('success'))}
         {cell(t('Paquetes devueltos', 'Packages returned'), numIn('returned'))}
       </div>

@@ -30,6 +30,7 @@ import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { WhatsAppService } from '../whatsapp/whatsapp.service';
 import { RateCardService } from '../rate-cards/rate-card.service';
 import { env } from '../config/env';
+import { barbadosDate } from '../common/local-date';
 
 export interface PlanLineInput {
   parish: string;
@@ -217,7 +218,7 @@ export class DeliveryPlanService {
     const cands = await this.candidates();
     const byId = new Map(cands.map((c) => [c.id, c]));
     const cards = await this.rateCards.all();
-    const estDate = plan.operationalDate || new Date().toISOString().slice(0, 10);
+    const estDate = plan.operationalDate || barbadosDate();
     // only tender to drivers available on the plan's operational weekday
     const weekday = plan.operationalDate ? new Date(`${plan.operationalDate}T00:00:00Z`).getUTCDay() : null;
 
@@ -295,7 +296,7 @@ export class DeliveryPlanService {
     const cands = await this.candidates();
     const byId = new Map(cands.map((c) => [c.id, c]));
     const cards = await this.rateCards.all();
-    const estDate = plan.operationalDate || new Date().toISOString().slice(0, 10);
+    const estDate = plan.operationalDate || barbadosDate();
     const weekday = plan.operationalDate ? new Date(`${plan.operationalDate}T00:00:00Z`).getUTCDay() : null;
 
     let newOffers = 0;
@@ -547,7 +548,7 @@ export class DeliveryPlanService {
    * only on plans they accepted, since pickup is a per-day figure.
    */
   async dayPlan(date?: string): Promise<any> {
-    const day = date || new Date().toISOString().slice(0, 10);
+    const day = date || barbadosDate();
     const plans = await this.plans.find({ where: { operationalDate: day }, relations: { lines: true } });
     // one day-sheet lookup per driver, cached
     const ddCache = new Map<string, DriverDay | null>();

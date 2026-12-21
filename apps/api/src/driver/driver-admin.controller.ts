@@ -47,7 +47,8 @@ class AdminUpdateDriverDto {
 /**
  * Ops-side driver record management. Administrators and security officers can
  * view and edit a driver's contact, vehicle, availability, identity and
- * security/eligibility flags. Dispatchers are intentionally excluded.
+ * security/eligibility flags. Dispatchers are excluded from editing but may
+ * reset a driver's password.
  */
 @Controller()
 export class DriverAdminController {
@@ -65,9 +66,9 @@ export class DriverAdminController {
     return this.svc.adminUpdate(id, dto as any);
   }
 
-  // Admin sets a driver's login password directly (no WhatsApp link needed).
+  // Admin or dispatcher sets a driver's login password directly (no WhatsApp link needed).
   @Post('drivers/:id/set-password')
-  @Roles(Role.ADMIN)
+  @Roles(Role.ADMIN, Role.DISPATCHER)
   setPassword(@Param('id') id: string, @Body() dto: SetDriverPasswordDto) {
     return this.svc.setPassword(id, dto.password);
   }

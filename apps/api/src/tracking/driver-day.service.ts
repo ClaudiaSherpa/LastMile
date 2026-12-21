@@ -4,6 +4,7 @@ import { Repository } from 'typeorm';
 import { DriverDay } from '../database/entities';
 import { StorageService } from '../storage/storage.service';
 import { OcrService } from '../ocr/ocr.service';
+import { barbadosDate, shiftDate } from '../common/local-date';
 
 // day-mileage sanity thresholds (km)
 const MILEAGE_WARN_KM = 100;
@@ -32,7 +33,9 @@ export class DriverDayService {
     private readonly ocr: OcrService,
   ) {}
 
-  private today() { return new Date().toISOString().slice(0, 10); }
+  // Operational dates are Barbados calendar days — NOT UTC. Using UTC rolled the
+  // day over at 20:00 local, so evening check-outs landed on an empty "tomorrow".
+  private today() { return barbadosDate(); }
 
   /**
    * Capture an odometer photo for the start or end of the route: store the image,
@@ -78,7 +81,14 @@ export class DriverDayService {
   async getDay(driverId: string, date?: string) {
     const operationalDate = date || this.today();
     const d = await this.days.findOne({ where: { driverId, operationalDate } });
-    return d ? this.dto(d) : { operationalDate, exists: false };
+    if (d) return this.dto(d);
+    // No explicit date and nothing today: resume yesterday's route if it was
+    // started but never closed (driver finishing after midnight / next morning).
+    if (!date) {
+      const prev = await this.days.findOne({ where: { driverId, operationalDate: shiftDate(operationalDate, -1) } });
+      if (prev && prev.depotArrivalAt && !prev.depotReturnAt) return this.dto(prev);
+    }
+    return { operationalDate, exists: false };
   }
 
   async checkIn(driverId: string, input: CheckInInput) {
@@ -98,6 +108,9 @@ export class DriverDayService {
     if (input.packagesReturned != null) d.packagesReturned = input.packagesReturned;
 
     // ── validate the end-of-day figures (authoritative; the app also pre-checks) ──
+    if (d.depotReturnAt && d.depotDepartureAt && d.depotReturnAt.getTime() <= new Date(d.depotDepartureAt).getTime()) {
+      throw new BadRequestException('Return time must be after the departure time — if you returned after midnight, set the return date to the next day.');
+    }
     if (d.endMileage != null && d.startMileage != null) {
       if (d.endMileage <= d.startMileage) {
         throw new BadRequestException(`End mileage (${d.endMileage}) must be greater than start mileage (${d.startMileage}).`);
