@@ -1,8 +1,9 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import * as argon2 from 'argon2';
-import { DriverStatus, VEHICLE_CAPACITY_KG, VehicleType } from '@sherpa/shared';
+import { DriverStatus, JwtPayload, Role, VEHICLE_CAPACITY_KG, VehicleType } from '@sherpa/shared';
+import { AuditService } from '../audit/audit.service';
 import { AvailabilitySlot, DriverProfile, OperatingArea, User, Vehicle } from '../database/entities';
 
 export interface UpdateProfileInput {
@@ -33,6 +34,7 @@ export class DriverProfileService {
     @InjectRepository(AvailabilitySlot) private slots: Repository<AvailabilitySlot>,
     @InjectRepository(OperatingArea) private areas: Repository<OperatingArea>,
     @InjectRepository(User) private users: Repository<User>,
+    private readonly audit: AuditService,
   ) {}
 
   async get(driverId: string) {
@@ -89,11 +91,11 @@ export class DriverProfileService {
   }
 
   /** Ops update (admin + security officer) — everything the driver can change plus identity & security flags. */
-  adminUpdate(driverId: string, input: UpdateProfileInput) {
-    return this.apply(driverId, input, true);
+  adminUpdate(driverId: string, input: UpdateProfileInput, actor?: JwtPayload) {
+    return this.apply(driverId, input, true, actor);
   }
 
-  private async apply(driverId: string, input: UpdateProfileInput, admin: boolean) {
+  private async apply(driverId: string, input: UpdateProfileInput, admin: boolean, actor?: JwtPayload) {
     const d = await this.drivers.findOne({ where: { id: driverId }, relations: { user: true, vehicles: true, operatingAreas: true } });
     if (!d) throw new NotFoundException('Driver not found');
 
@@ -128,6 +130,14 @@ export class DriverProfileService {
       if (typeof input.securityCleared === 'boolean') { d.securityCleared = input.securityCleared; saveDriver = true; }
       if (typeof input.eligible === 'boolean') {
         if (input.eligible && d.blockedAt) throw new BadRequestException('This driver is permanently blocked');
+        // overriding the interviewer's "not eligible" call: admins only, recorded + audited
+        if (input.eligible && !d.eligible && d.interviewDecision === 'not_eligible') {
+          if (actor?.role !== Role.ADMIN) throw new ForbiddenException('The interviewer marked this driver not eligible. Only an admin can override that.');
+          d.eligibilityOverrideAt = new Date();
+          d.eligibilityOverrideById = actor.sub;
+          await this.audit.log({ actorUserId: actor.sub, action: 'eligibility.override', entity: 'DriverProfile', entityId: d.id,
+            before: { eligible: false, interviewDecision: 'not_eligible', interviewerId: d.interviewerId ?? null }, after: { eligible: true } });
+        }
         d.eligible = input.eligible; saveDriver = true;
       }
       if (input.status != null) { d.status = input.status; saveDriver = true; }

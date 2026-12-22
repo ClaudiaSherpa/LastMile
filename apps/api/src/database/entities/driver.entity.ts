@@ -107,6 +107,13 @@ export class DriverProfile {
   @Column({ type: 'text', nullable: true })
   interviewNotes?: string | null;
 
+  // set when an admin makes the driver eligible despite a 'not_eligible' interview
+  @Column({ type: 'timestamptz', nullable: true })
+  eligibilityOverrideAt?: Date | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  eligibilityOverrideById?: string | null;
+
   // ── permanent block for misconduct (admin only; cannot be undone in the app) ──
   @Column({ type: 'timestamptz', nullable: true })
   blockedAt?: Date | null;

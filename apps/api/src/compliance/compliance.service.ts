@@ -14,7 +14,7 @@ import {
 } from '../database/entities';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { computeEligibility } from '../workflow/eligibility';
+import { computeEligibility, interviewBlocksEligibility } from '../workflow/eligibility';
 import { daysUntil, reminderDue } from './reminders';
 
 export interface ScanSummary {
@@ -110,7 +110,7 @@ export class ComplianceService {
       docs.map((d) => ({ required: d.documentType.required, status: d.status, expiryDate: d.expiryDate, tracksExpiry: d.documentType.tracksExpiry })),
     );
     if (driver.blockedAt) res = { eligible: false, reason: 'blocked' };
-    else if (driver.interviewDecision === 'not_eligible') res = { eligible: false, reason: 'interview_not_eligible' };
+    else if (interviewBlocksEligibility(driver)) res = { eligible: false, reason: 'interview_not_eligible' };
     if (res.eligible === driver.eligible) return false;
     const wasEligible = driver.eligible;
     driver.eligible = res.eligible;

@@ -2068,7 +2068,7 @@ function DriverStatsPanel({ driverId, name, sub, role, onClose, onSaved }: { dri
         </div>
       )}
 
-      <DriverStanding driverId={driverId} role={role} onChanged={() => onSaved?.()} />
+      <DriverStanding key={reload} driverId={driverId} role={role} onChanged={() => onSaved?.()} />
 
       <div className="eyebrow" style={{ margin: '16px 0 8px' }}>{t('Entregas', 'Deliveries')}</div>
       {err && <div className="badge badge-red">{t('No se pudo cargar', 'Failed to load')}</div>}
@@ -2306,6 +2306,7 @@ function DriverStanding({ driverId, role, onChanged }: { driverId: string; role?
         {staff.map((u) => <option key={u.id} value={u.id}>{u.name}{u.id === meId ? ` (${t('yo', 'me')})` : ''}</option>)}
       </select>
       {iv.decidedAt && <div className="mono" style={{ fontSize: 10.5, color: 'var(--ink-500)', marginBottom: 6 }}>{t('Decidido', 'Decided')} {when(iv.decidedAt)}{iv.interviewerName ? ` · ${iv.interviewerName}` : ''}</div>}
+      {st.override && <div className="badge badge-amber" style={{ marginBottom: 6, whiteSpace: 'normal', height: 'auto', padding: '4px 8px' }}>⚠ {t('Hecho elegible por', 'Made eligible by')} {st.override.by || 'admin'} · {when(st.override.at)}</div>}
       {canDecide ? (
         <>
           <textarea className="textarea" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder={t('Notas de la entrevista…', 'Interview notes…')} style={{ width: '100%', marginBottom: 6 }} />
@@ -2371,10 +2372,13 @@ function DriverEditModal({ driverId, role, onClose, onSaved }: { driverId: strin
   const [cards, setCards] = useState<any[]>([]);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [standing, setStanding] = useState<any>(null);
+  const [origEligible, setOrigEligible] = useState(false);
 
   useEffect(() => {
     let live = true;
-    api.getDriver(driverId).then((d) => { if (live) setF({ ...d, vehicle: d.vehicle || {}, zones: d.zones || [], days: d.days || [], blocks: d.blocks || [], rateCardId: d.rateCardId || '', banking: d.banking || {} }); }).catch((e) => setErr(e.message));
+    api.driverStanding(driverId).then((s) => live && setStanding(s)).catch(() => {});
+    api.getDriver(driverId).then((d) => { if (live) setOrigEligible(!!d.eligible); if (live) setF({ ...d, vehicle: d.vehicle || {}, zones: d.zones || [], days: d.days || [], blocks: d.blocks || [], rateCardId: d.rateCardId || '', banking: d.banking || {} }); }).catch((e) => setErr(e.message));
     api.zones().then((z) => live && setZones(z)).catch(() => {});
     api.rateCards().then((c) => live && setCards(c)).catch(() => {});
     return () => { live = false; };
@@ -2387,7 +2391,17 @@ function DriverEditModal({ driverId, role, onClose, onSaved }: { driverId: strin
     return { ...p, [key]: arr.includes(v) ? arr.filter((x: any) => x !== v) : [...arr, v] };
   });
 
+  // the interviewer said "not eligible" (and no admin override since) — switching to eligible needs a heads-up
+  const iv = standing?.interview;
+  const interviewSaidNo = iv?.decision === 'not_eligible' && !standing?.override;
+  const overridingInterview = !!f && interviewSaidNo && !origEligible && !!f.eligible;
+  const interviewerName = iv?.interviewerName || t('el entrevistador', 'the interviewer');
+
   const save = async () => {
+    if (overridingInterview && !window.confirm(t(
+      `${interviewerName} marcó a este conductor como NO elegible. Habla con ${interviewerName} para conocer el motivo antes de habilitarlo.\n\n¿Hacerlo elegible de todos modos?`,
+      `${interviewerName} marked this driver as NOT eligible. Speak to ${interviewerName} to find out why before making them eligible.\n\nMake the driver eligible anyway?`,
+    ))) return;
     setSaving(true); setErr(null);
     try {
       await api.updateDriver(driverId, {
@@ -2493,9 +2507,30 @@ function DriverEditModal({ driverId, role, onClose, onSaved }: { driverId: strin
             {t('Verificación de seguridad aprobada', 'Security cleared')}
           </label>
           <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, marginTop: 6 }}>
-            <input type="checkbox" checked={!!f.eligible} onChange={(e) => setF({ ...f, eligible: e.target.checked })} />
+            <input type="checkbox" checked={!!f.eligible} disabled={interviewSaidNo && !origEligible && role !== 'admin'}
+              onChange={(e) => setF({ ...f, eligible: e.target.checked })} />
             {t('Elegible para recibir entregas', 'Eligible for deliveries')}
           </label>
+          {interviewSaidNo && !origEligible && (
+            <div style={{ marginTop: 8, padding: 10, borderRadius: 10, fontSize: 12.5, lineHeight: 1.45,
+              background: overridingInterview ? 'var(--amber-tint, #fff4e0)' : 'var(--surface-2)', border: `1px solid ${overridingInterview ? 'var(--amber-ink, #b26a00)' : 'var(--line)'}` }}>
+              <div style={{ fontWeight: 600 }}>⚠ {t(`${interviewerName} marcó a este conductor como NO elegible`, `${interviewerName} marked this driver as NOT eligible`)}
+                {iv?.decidedAt && <span className="mono" style={{ fontWeight: 400, fontSize: 10.5, color: 'var(--ink-500)' }}> · {new Date(iv.decidedAt).toLocaleDateString()}</span>}
+              </div>
+              {iv?.notes && <div style={{ marginTop: 4, whiteSpace: 'pre-wrap', color: 'var(--ink-600)' }}>“{iv.notes}”</div>}
+              <div style={{ marginTop: 4 }}>
+                {role === 'admin'
+                  ? t(`Antes de hacerlo elegible, habla con ${interviewerName} para saber por qué no debería serlo. El cambio queda registrado a tu nombre.`,
+                      `Before making them eligible, speak to ${interviewerName} to find out why they should not be. The change is recorded under your name.`)
+                  : t('Solo un administrador puede anular la decisión del entrevistador.', "Only an admin can override the interviewer's decision.")}
+              </div>
+            </div>
+          )}
+          {standing?.override && (
+            <div className="mono" style={{ marginTop: 6, fontSize: 10.5, color: 'var(--ink-500)' }}>
+              {t('Elegibilidad anulada por', 'Eligibility overridden by')} {standing.override.by || 'admin'} · {new Date(standing.override.at).toLocaleString()}
+            </div>
+          )}
 
           {role === 'admin' && (
             <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--line)' }}>

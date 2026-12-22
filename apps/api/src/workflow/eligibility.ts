@@ -32,3 +32,17 @@ export function computeEligibility(
   }
   return { eligible: true, reason: 'ok' };
 }
+
+/**
+ * True while the interviewer's "not eligible" call should keep the driver
+ * ineligible — i.e. unless an admin overrode it after that decision was made.
+ */
+export function interviewBlocksEligibility(d: {
+  interviewDecision?: string | null;
+  interviewedAt?: Date | string | null;
+  eligibilityOverrideAt?: Date | string | null;
+}): boolean {
+  if (d.interviewDecision !== 'not_eligible') return false;
+  if (!d.eligibilityOverrideAt) return true;
+  return !!d.interviewedAt && new Date(d.interviewedAt) > new Date(d.eligibilityOverrideAt);
+}

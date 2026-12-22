@@ -74,8 +74,8 @@ export class DriverAdminController {
 
   @Patch('drivers/:id')
   @Roles(Role.ADMIN, Role.SECURITY_OFFICER)
-  update(@Param('id') id: string, @Body() dto: AdminUpdateDriverDto) {
-    return this.svc.adminUpdate(id, dto as any);
+  update(@Param('id') id: string, @Body() dto: AdminUpdateDriverDto, @CurrentUser() me: JwtPayload) {
+    return this.svc.adminUpdate(id, dto as any, me);
   }
 
   // Admin or dispatcher sets a driver's login password directly (no WhatsApp link needed).

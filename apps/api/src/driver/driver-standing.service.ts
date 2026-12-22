@@ -4,6 +4,7 @@ import { In, Repository } from 'typeorm';
 import { DriverStatus, JwtPayload, Role } from '@sherpa/shared';
 import { DriverProfile, User } from '../database/entities';
 import { AuditService } from '../audit/audit.service';
+import { interviewBlocksEligibility } from '../workflow/eligibility';
 
 const STAFF_ROLES = [Role.ADMIN, Role.DISPATCHER, Role.SECURITY_OFFICER];
 export type InterviewDecision = 'eligible' | 'not_eligible';
@@ -28,7 +29,7 @@ export class DriverStandingService {
 
   async get(driverId: string) {
     const d = await this.load(driverId);
-    const ids = [d.interviewerId, d.blockedById].filter(Boolean) as string[];
+    const ids = [d.interviewerId, d.blockedById, d.eligibilityOverrideById].filter(Boolean) as string[];
     const people = ids.length ? await this.users.find({ where: { id: In(ids) } }) : [];
     const nameOf = (id?: string | null) => (id ? people.find((u) => u.id === id)?.fullName ?? null : null);
     return {
@@ -44,6 +45,9 @@ export class DriverStandingService {
         notes: d.interviewNotes ?? null,
         decidedAt: d.interviewedAt ?? null,
       },
+      override: d.eligibilityOverrideAt && interviewBlocksEligibility({ ...d, eligibilityOverrideAt: null }) && !interviewBlocksEligibility(d)
+        ? { at: d.eligibilityOverrideAt, by: nameOf(d.eligibilityOverrideById) }
+        : null,
     };
   }
 

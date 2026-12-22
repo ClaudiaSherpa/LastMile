@@ -27,7 +27,7 @@ import {
 } from '../database/entities';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { computeEligibility } from './eligibility';
+import { computeEligibility, interviewBlocksEligibility } from './eligibility';
 
 const EDITABLE = [ApplicationStatus.IN_REVIEW, ApplicationStatus.RETURNED];
 
@@ -214,7 +214,7 @@ export class WorkflowService {
         docs.map((d) => ({ required: d.documentType.required, status: d.status, expiryDate: d.expiryDate, tracksExpiry: d.documentType.tracksExpiry })),
       );
       if (app.driver.blockedAt) elig = { eligible: false, reason: 'blocked' };
-      else if (app.driver.interviewDecision === 'not_eligible') elig = { eligible: false, reason: 'interview_not_eligible' };
+      else if (interviewBlocksEligibility(app.driver)) elig = { eligible: false, reason: 'interview_not_eligible' };
       app.driver.eligible = elig.eligible;
       await this.drivers.save(app.driver);
       await this.audit.log({

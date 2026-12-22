@@ -38,3 +38,21 @@ describe('computeEligibility', () => {
     expect(res.eligible).toBe(true);
   });
 });
+
+import { interviewBlocksEligibility } from './eligibility';
+
+describe('interviewBlocksEligibility', () => {
+  it('blocks when the interviewer said not eligible', () => {
+    expect(interviewBlocksEligibility({ interviewDecision: 'not_eligible', interviewedAt: '2026-12-01' })).toBe(true);
+  });
+  it('does not block for eligible or pending', () => {
+    expect(interviewBlocksEligibility({ interviewDecision: 'eligible' })).toBe(false);
+    expect(interviewBlocksEligibility({ interviewDecision: null })).toBe(false);
+  });
+  it('an admin override after the decision lifts the block', () => {
+    expect(interviewBlocksEligibility({ interviewDecision: 'not_eligible', interviewedAt: '2026-12-01', eligibilityOverrideAt: '2026-12-02' })).toBe(false);
+  });
+  it('a newer interviewer decision supersedes an older override', () => {
+    expect(interviewBlocksEligibility({ interviewDecision: 'not_eligible', interviewedAt: '2026-12-03', eligibilityOverrideAt: '2026-12-02' })).toBe(true);
+  });
+});
