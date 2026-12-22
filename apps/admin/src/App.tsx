@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type ReactNode } from 'react';
 import * as XLSX from 'xlsx';
 import { api, auth } from './lib/api';
 import { I18nCtx, Lang, useI18n } from './lib/i18n';
@@ -577,6 +577,31 @@ function UsersManager() {
   );
 }
 
+// Driver activity segments (computed server-side in GET /drivers):
+// active = delivered in the last 30 days · lapsed = delivered, but over 30 days ago · never = signed up, no deliveries yet.
+type DriverActivity = 'all' | 'active' | 'lapsed' | 'never';
+const activityBadge: Record<string, string> = { active: 'badge-brand', lapsed: 'badge-amber', never: 'badge-gray' };
+function activityLabel(t: (es: string, en: string) => string, a: string) {
+  return a === 'active' ? t('Activos (entregas ≤30 días)', 'Active (delivered ≤30 days)')
+    : a === 'lapsed' ? t('Inactivos (sin entregas +30 días)', 'Inactive (no deliveries 30+ days)')
+    : a === 'never' ? t('Registrados sin entregas', 'Signed up, never delivered')
+    : t('Todos', 'All');
+}
+function activityShort(t: (es: string, en: string) => string, a: string) {
+  return a === 'active' ? t('Activo', 'Active') : a === 'lapsed' ? t('Inactivo +30d', 'Inactive 30d+') : t('Sin entregas', 'Never delivered');
+}
+const byActivity = (rows: any[], a: DriverActivity) => (a === 'all' ? rows : rows.filter((d) => d.activity === a));
+function ActivitySelect({ value, onChange, rows, style }: { value: DriverActivity; onChange: (a: DriverActivity) => void; rows: any[]; style?: CSSProperties }) {
+  const { t } = useI18n();
+  return (
+    <select className="input" value={value} onChange={(e) => onChange(e.target.value as DriverActivity)} style={style} title={t('Actividad del conductor', 'Driver activity')}>
+      {(['all', 'active', 'lapsed', 'never'] as DriverActivity[]).map((a) => (
+        <option key={a} value={a}>{activityLabel(t, a)} ({byActivity(rows, a).length})</option>
+      ))}
+    </select>
+  );
+}
+
 function GroupsManager({ groups, onChanged }: { groups: any[]; onChanged: () => void }) {
   const { t } = useI18n();
   const [drivers, setDrivers] = useState<any[]>([]);
@@ -584,7 +609,10 @@ function GroupsManager({ groups, onChanged }: { groups: any[]; onChanged: () => 
   const [name, setName] = useState('');
   const [members, setMembers] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [activity, setActivity] = useState<DriverActivity>('all');
   useEffect(() => { api.drivers().then(setDrivers).catch(() => {}); }, []);
+  const visible = byActivity(drivers, activity);
+  const addAllVisible = () => setMembers((m) => Array.from(new Set([...m, ...visible.map((d) => d.id)])));
 
   const startNew = () => { setEditing({}); setName(''); setMembers([]); };
   const startEdit = (g: any) => { setEditing(g); setName(g.name); setMembers(g.driverIds || []); };
@@ -620,9 +648,13 @@ function GroupsManager({ groups, onChanged }: { groups: any[]; onChanged: () => 
       ) : <div style={{ fontSize: 12.5, color: 'var(--ink-500)' }}>{t('Aún no hay grupos.', 'No groups yet.')}</div>)}
       {editing && (<>
         <input className="input" placeholder={t('Nombre del grupo', 'Group name')} value={name} onChange={(e) => setName(e.target.value)} style={{ marginBottom: 8 }} />
-        <div style={{ fontSize: 11, color: 'var(--ink-500)', marginBottom: 4 }}>{members.length} {t('seleccionados', 'selected')}</div>
+        <ActivitySelect value={activity} onChange={setActivity} rows={drivers} style={{ marginBottom: 6, fontSize: 12.5 }} />
+        <div style={{ display: 'flex', alignItems: 'center', fontSize: 11, color: 'var(--ink-500)', marginBottom: 4 }}>
+          <span>{members.length} {t('seleccionados', 'selected')}</span>
+          <button className="btn btn-ghost" style={{ marginLeft: 'auto', padding: '2px 8px', fontSize: 11 }} disabled={!visible.length} onClick={addAllVisible}>+ {t('Agregar los mostrados', 'Add all shown')} ({visible.length})</button>
+        </div>
         <div style={{ maxHeight: 220, overflowY: 'auto', display: 'grid', gap: 4, marginBottom: 10, border: '1px solid var(--line)', borderRadius: 8, padding: 8 }}>
-          {drivers.map((d) => (
+          {visible.map((d) => (
             <label key={d.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
               <input type="checkbox" checked={members.includes(d.id)} onChange={() => toggle(d.id)} />
               <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.name}</span>
@@ -651,7 +683,10 @@ function Messages() {
   const [manual, setManual] = useState('');
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
+  const [activity, setActivity] = useState<DriverActivity>('all');
   const { connected } = useRoom('ops');
+  const reachable = drivers.filter((d) => d.phone);
+  const pickable = byActivity(reachable, activity);
 
   const loadGroups = useCallback(() => { api.driverGroups().then(setGroups).catch(() => {}); }, []);
   useEffect(() => { api.whatsappMessages().then(setRows).catch(() => {}); loadGroups(); api.drivers().then(setDrivers).catch(() => {}); }, [loadGroups]);
@@ -683,9 +718,21 @@ function Messages() {
   const broadcast = async () => {
     if (!text.trim()) return;
     const grp = groups.find((g) => g.id === target);
-    const label = target === 'all' ? t('todos los conductores', 'all drivers') : grp?.name;
+    const seg = target.startsWith('act:') ? (target.slice(4) as DriverActivity) : null;
+    const segIds = seg ? byActivity(reachable, seg).map((d) => d.id) : [];
+    if (seg && !segIds.length) { setNote(t('No hay conductores con celular en ese segmento.', 'No drivers with a phone in that segment.')); return; }
+    const label = target === 'all' ? t('todos los conductores', 'all drivers') : seg ? `${activityLabel(t, seg)} — ${segIds.length}` : grp?.name;
     if (!window.confirm(t(`¿Enviar este mensaje a ${label}?`, `Send this message to ${label}?`))) return;
     setBusy(true); setNote('');
+    if (seg) {
+      try {
+        const r = await api.sendMessage({ text: text.trim(), driverIds: segIds, groupIds: [], numbers: [] });
+        setText('');
+        setNote(t(`Difundido: ${r.sent} enviados, ${r.skipped} omitidos, ${r.failed} fallidos (de ${r.total}).`, `Broadcast: ${r.sent} sent, ${r.skipped} skipped, ${r.failed} failed (of ${r.total}).`));
+        api.whatsappMessages().then(setRows).catch(() => {});
+      } catch (e: any) { setNote(e.message); } finally { setBusy(false); }
+      return;
+    }
     try {
       const r = await api.broadcast(text.trim(), target === 'all' ? undefined : target);
       setText('');
@@ -709,10 +756,18 @@ function Messages() {
         </div>
         {mode === 'direct' ? (<>
           <label className="field-label">{t('Agregar conductor', 'Add driver')}</label>
-          <select className="input" value="" onChange={(e) => { const d = drivers.find((x) => x.id === e.target.value); if (d) addPick({ kind: 'driver', id: d.id, name: d.name }); }} style={{ marginBottom: 8 }}>
-            <option value="">{t('— elegir conductor —', '— choose driver —')}</option>
-            {drivers.filter((d) => d.phone).map((d) => <option key={d.id} value={d.id}>{d.name}{d.phone ? ` · ${d.phone}` : ''}</option>)}
-          </select>
+          <ActivitySelect value={activity} onChange={setActivity} rows={reachable} style={{ marginBottom: 6 }} />
+          <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
+            <select className="input" value="" style={{ flex: 1, minWidth: 0 }} onChange={(e) => { const d = drivers.find((x) => x.id === e.target.value); if (d) addPick({ kind: 'driver', id: d.id, name: d.name }); }}>
+              <option value="">{t('— elegir conductor —', '— choose driver —')}</option>
+              {pickable.map((d) => <option key={d.id} value={d.id}>{d.name}{d.phone ? ` · ${d.phone}` : ''}</option>)}
+            </select>
+            {activity !== 'all' && (
+              <button className="btn btn-ghost" style={{ padding: '0 10px', fontSize: 12, whiteSpace: 'nowrap' }} disabled={!pickable.length}
+                title={t('Agregar todos los mostrados', 'Add all shown')}
+                onClick={() => pickable.forEach((d) => addPick({ kind: 'driver', id: d.id, name: d.name }))}>+ {t('Todos', 'All')} ({pickable.length})</button>
+            )}
+          </div>
           <label className="field-label">{t('Agregar grupo', 'Add group')}</label>
           <select className="input" value="" onChange={(e) => { const g = groups.find((x) => x.id === e.target.value); if (g) addPick({ kind: 'group', id: g.id, name: g.name, count: g.count }); }} style={{ marginBottom: 8 }}>
             <option value="">{t('— elegir grupo —', '— choose group —')}</option>
@@ -742,7 +797,16 @@ function Messages() {
           <label className="field-label">{t('Destinatarios', 'Recipients')}</label>
           <select className="input" value={target} onChange={(e) => setTarget(e.target.value)} style={{ marginBottom: 10 }}>
             <option value="all">{t('Todos los conductores', 'All drivers')}</option>
-            {groups.map((g) => <option key={g.id} value={g.id}>{g.name} ({g.count})</option>)}
+            <optgroup label={t('Por actividad', 'By activity')}>
+              {(['active', 'lapsed', 'never'] as DriverActivity[]).map((a) => (
+                <option key={a} value={`act:${a}`}>{activityLabel(t, a)} ({byActivity(reachable, a).length})</option>
+              ))}
+            </optgroup>
+            {groups.length > 0 && (
+              <optgroup label={t('Grupos', 'Groups')}>
+                {groups.map((g) => <option key={g.id} value={g.id}>{g.name} ({g.count})</option>)}
+              </optgroup>
+            )}
           </select>
           <label className="field-label">{t('Mensaje', 'Message')}</label>
           <textarea className="textarea" rows={4} value={text} onChange={(e) => setText(e.target.value)} placeholder={t('Mensaje de difusión…', 'Broadcast message…')} style={{ marginBottom: 10 }} />
@@ -1217,6 +1281,7 @@ function DailyExport({ role }: { role?: string }) {
   const [to, setTo] = useState(today);
   const [driverId, setDriverId] = useState('');
   const [groupId, setGroupId] = useState('');
+  const [activity, setActivity] = useState<DriverActivity>('all');
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
   useEffect(() => { if (open) { api.drivers().then(setDrivers).catch(() => {}); api.driverGroups().then(setGroups).catch(() => {}); } }, [open]);
@@ -1282,9 +1347,10 @@ function DailyExport({ role }: { role?: string }) {
               <div><label className="field-label">{t('Hasta', 'To')}</label><input className="input mono" type="date" value={to} onChange={(e) => setTo(e.target.value)} /></div>
             </div>
             <label className="field-label" style={{ marginTop: 10 }}>{t('Conductor', 'Driver')}</label>
+            <ActivitySelect value={activity} onChange={(a) => { setActivity(a); setDriverId(''); }} rows={drivers} style={{ marginBottom: 6 }} />
             <select className="input" value={driverId} onChange={(e) => setDriverId(e.target.value)}>
               <option value="">{t('Todos', 'All')}</option>
-              {drivers.map((dd) => <option key={dd.id} value={dd.id}>{dd.name}</option>)}
+              {byActivity(drivers, activity).map((dd) => <option key={dd.id} value={dd.id}>{dd.name}</option>)}
             </select>
             <label className="field-label" style={{ marginTop: 10 }}>{t('Grupo', 'Group')}</label>
             <select className="input" value={groupId} disabled={!!driverId} onChange={(e) => setGroupId(e.target.value)}>
@@ -2581,6 +2647,8 @@ function LiveMap({ role }: { role?: string }) {
   const canEdit = role === 'admin';
   const [drivers, setDrivers] = useState<Record<string, any>>({});
   const [selected, setSelected] = useState<string | null>(null);
+  const [activity, setActivity] = useState<DriverActivity>('all');
+  const [activityOf, setActivityOf] = useState<Record<string, string>>({});
   const [layers, setLayers] = useState<{ roads: boolean; parishes: boolean }>({ roads: true, parishes: false });
   const [dynLayers, setDynLayers] = useState<any[]>([]);
   const [dynOn, setDynOn] = useState<Record<string, boolean>>({});
@@ -2622,13 +2690,15 @@ function LiveMap({ role }: { role?: string }) {
       list.forEach((d) => (m[d.id] = d));
       setDrivers(m);
     }).catch(() => {});
+    api.drivers().then((rows) => { const m: Record<string, string> = {}; rows.forEach((d) => (m[d.id] = d.activity)); setActivityOf(m); }).catch(() => {});
   }, []);
 
   useEvent('driver.location', useCallback((p: any) => {
     setDrivers((prev) => ({ ...prev, [p.driverId]: { ...(prev[p.driverId] || { id: p.driverId }), lng: p.lng, lat: p.lat } }));
   }, []));
 
-  const list = Object.values(drivers).filter((d: any) => d.lng != null);
+  const located = Object.values(drivers).filter((d: any) => d.lng != null).map((d: any) => ({ ...d, activity: activityOf[d.id] }));
+  const list = byActivity(located, activity);
   const moving = list.filter((d: any) => d.status === 'enroute' || d.status === 'delivering').length;
 
   return (
@@ -2636,6 +2706,7 @@ function LiveMap({ role }: { role?: string }) {
       <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
         <span className="badge badge-brand">{list.length} {t('conductores', 'drivers')}</span>
         <span className="badge badge-blue">{moving} {t('en movimiento', 'moving')}</span>
+        <ActivitySelect value={activity} onChange={(a) => { setActivity(a); setSelected(null); }} rows={located} style={{ width: 250, padding: '4px 8px', fontSize: 12.5 }} />
         <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6, fontSize: 11 }}>
           <span style={{ width: 7, height: 7, borderRadius: 99, background: connected ? 'var(--brand)' : 'var(--ink-400)' }} className={connected ? 'live-dot' : ''} />
           <span className="mono" style={{ color: 'var(--ink-500)' }}>{connected ? 'WS' : '—'}</span>
@@ -2725,7 +2796,7 @@ function LiveMap({ role }: { role?: string }) {
 }
 
 // Export every driver's full profile (incl. banking) to Excel (admin only).
-function DriverProfileExport({ role, groupId }: { role?: string; groupId?: string }) {
+function DriverProfileExport({ role, groupId, activity }: { role?: string; groupId?: string; activity?: string }) {
   const { t } = useI18n();
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
@@ -2734,7 +2805,7 @@ function DriverProfileExport({ role, groupId }: { role?: string; groupId?: strin
   const run = async () => {
     setBusy(true); setNote('');
     try {
-      const data = await api.driverProfileExport(groupId);
+      const data = await api.driverProfileExport(groupId, activity);
       if (!data.rows.length) { setNote(t('Sin conductores', 'No drivers')); setBusy(false); return; }
       const ExcelJS = (await import('exceljs')).default;
       const wb = new ExcelJS.Workbook();
@@ -2759,6 +2830,8 @@ function DriverProfileExport({ role, groupId }: { role?: string; groupId?: strin
         { header: t('Días', 'Days'), key: 'days', width: 12 },
         { header: t('Franjas', 'Blocks'), key: 'blocks', width: 16 },
         { header: t('Entregas', 'Deliveries'), key: 'deliveries', width: 10 },
+        { header: t('Actividad', 'Activity'), key: 'activity', width: 12 },
+        { header: t('Última entrega', 'Last delivery'), key: 'lastDeliveryDate', width: 13 },
         { header: 'Rating', key: 'avgRating', width: 8 },
         { header: t('Banco', 'Bank'), key: 'bankName', width: 18 },
         { header: t('Sucursal', 'Branch'), key: 'branchAddress', width: 22 },
@@ -2792,6 +2865,7 @@ function Drivers({ role }: { role?: string }) {
   const [sel, setSel] = useState<any>(null);
   const [groups, setGroups] = useState<any[]>([]);
   const [groupFilter, setGroupFilter] = useState('all');
+  const [activity, setActivity] = useState<DriverActivity>('all');
   const loadDrivers = useCallback(() => { api.drivers().then(setRows).catch(() => {}); }, []);
   useEffect(() => { loadDrivers(); api.driverGroups().then(setGroups).catch(() => {}); }, [loadDrivers]);
 
@@ -2802,19 +2876,22 @@ function Drivers({ role }: { role?: string }) {
     return m;
   }, [groups]);
   const activeGroup = groups.find((g) => g.id === groupFilter);
-  const shown = groupFilter === 'all' ? rows : rows.filter((d) => (activeGroup?.driverIds || []).includes(d.id));
+  const inGroup = groupFilter === 'all' ? rows : rows.filter((d) => (activeGroup?.driverIds || []).includes(d.id));
+  const shown = byActivity(inGroup, activity);
 
   return (
     <div style={{ display: 'flex', gap: 18, alignItems: 'flex-start', flexWrap: 'wrap' }}>
       <div className="card" style={{ flex: 1, minWidth: 0, overflow: 'hidden' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 16px', borderBottom: '1px solid var(--line)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 16px', borderBottom: '1px solid var(--line)', flexWrap: 'wrap' }}>
           <span className="eyebrow">{t('Filtrar por grupo', 'Filter by group')}</span>
           <select className="input" style={{ width: 200 }} value={groupFilter} onChange={(e) => setGroupFilter(e.target.value)}>
             <option value="all">{t('Todos', 'All')} ({rows.length})</option>
             {groups.map((g) => <option key={g.id} value={g.id}>{g.name} ({g.count})</option>)}
           </select>
+          <span className="eyebrow">{t('Actividad', 'Activity')}</span>
+          <ActivitySelect value={activity} onChange={setActivity} rows={inGroup} style={{ width: 260 }} />
           <span className="mono" style={{ fontSize: 11, color: 'var(--ink-500)', marginLeft: 'auto' }}>{shown.length} {t('mostrados', 'shown')}</span>
-          <DriverProfileExport role={role} groupId={groupFilter === 'all' ? undefined : groupFilter} />
+          <DriverProfileExport role={role} groupId={groupFilter === 'all' ? undefined : groupFilter} activity={activity === 'all' ? undefined : activity} />
         </div>
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
           <thead>
@@ -2826,6 +2903,7 @@ function Drivers({ role }: { role?: string }) {
               <th style={{ padding: '10px 16px' }}>{t('Rating', 'Rating')}</th>
               <th style={{ padding: '10px 16px' }}>{t('Elegible', 'Eligible')}</th>
               <th style={{ padding: '10px 16px' }}>{t('Estado', 'Status')}</th>
+              <th style={{ padding: '10px 16px' }}>{t('Última entrega', 'Last delivery')}</th>
             </tr>
           </thead>
           <tbody>
@@ -2847,8 +2925,13 @@ function Drivers({ role }: { role?: string }) {
                 <td style={{ padding: '12px 16px' }} className="mono">{d.avgRating ? `★ ${Number(d.avgRating).toFixed(1)}` : '—'}</td>
                 <td style={{ padding: '12px 16px' }}><span className={`badge ${d.eligible ? 'badge-brand' : 'badge-red'}`}>{d.eligible ? t('Sí', 'Yes') : 'No'}</span></td>
                 <td style={{ padding: '12px 16px' }}><span className={`badge ${statusBadge[d.status] || 'badge-gray'}`}>{d.status}</span></td>
+                <td style={{ padding: '12px 16px' }}>
+                  <span className={`badge ${activityBadge[d.activity] || 'badge-gray'}`}>{activityShort(t, d.activity)}</span>
+                  {d.lastDeliveryDate && <div className="mono" style={{ fontSize: 10.5, color: 'var(--ink-500)', marginTop: 2 }}>{d.lastDeliveryDate}</div>}
+                </td>
               </tr>
             ))}
+            {!shown.length && <tr><td colSpan={8} style={{ padding: 16, color: 'var(--ink-500)', fontSize: 13 }}>{t('Ningún conductor coincide con el filtro.', 'No drivers match this filter.')}</td></tr>}
           </tbody>
         </table>
       </div>

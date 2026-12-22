@@ -5,7 +5,7 @@ import { ApplicationStatus } from '@sherpa/shared';
 import { DriverGroupService } from '../messaging/driver-group.service';
 import { DeliveryStatus, Role } from '@sherpa/shared';
 import { Roles } from '../auth/decorators';
-import { barbadosDate } from '../common/local-date';
+import { barbadosDate, shiftDate } from '../common/local-date';
 import {
   Application,
   ApprovalStage,
@@ -74,7 +74,52 @@ export class OverviewController {
       relations: { user: true, vehicles: true, operatingAreas: true },
       order: { score: 'DESC' },
     });
-    return list.map((d) => ({
+    const lastDelivery = await this.lastDeliveryDates();
+    const cutoff = shiftDate(barbadosDate(), -30);
+    return list.map((d) => {
+      const last = lastDelivery.get(d.id) ?? null;
+      return {
+      ...this.driverRow(d),
+      lastDeliveryDate: last,
+      // active = delivered in the last 30 days; lapsed = delivered before that; never = signed up, no deliveries
+      activity: !last ? 'never' : last >= cutoff ? 'active' : 'lapsed',
+      };
+    });
+  }
+
+  /**
+   * driverId -> last Barbados date with at least one successful delivery, taken
+   * from day-sheets (successfulDeliveries > 0) and delivered Delivery rows.
+   */
+  private async lastDeliveryDates(): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    const bump = (id: string, date: string | null) => {
+      if (!id || !date) return;
+      const cur = out.get(id);
+      if (!cur || date > cur) out.set(id, date);
+    };
+    const days = await this.driverDays
+      .createQueryBuilder('dd')
+      .select('dd.driverId', 'driverId')
+      .addSelect("TO_CHAR(MAX(dd.operationalDate), 'YYYY-MM-DD')", 'last')
+      .where('dd.successfulDeliveries > 0')
+      .groupBy('dd.driverId')
+      .getRawMany<{ driverId: string; last: string }>();
+    for (const r of days) bump(r.driverId, r.last);
+    const dels = await this.deliveries
+      .createQueryBuilder('d')
+      .innerJoin('d.driver', 'dr')
+      .select('dr.id', 'driverId')
+      .addSelect('MAX(COALESCE(d.completedAt, d.updatedAt))', 'last')
+      .where('d.status = :s', { s: DeliveryStatus.DELIVERED })
+      .groupBy('dr.id')
+      .getRawMany<{ driverId: string; last: string | Date }>();
+    for (const r of dels) bump(r.driverId, r.last ? barbadosDate(new Date(r.last)) : null);
+    return out;
+  }
+
+  private driverRow(d: DriverProfile) {
+    return {
       id: d.id,
       name: d.user?.fullName,
       phone: d.user?.phone,
@@ -93,7 +138,7 @@ export class OverviewController {
       zones: d.operatingAreas?.map((a) => a.slug),
       lastLng: d.lastLng,
       lastLat: d.lastLat,
-    }));
+    };
   }
 
   /**
@@ -103,7 +148,7 @@ export class OverviewController {
    */
   @Get('drivers-export')
   @Roles(Role.ADMIN)
-  async driverProfileExport(@Query('groupId') groupId?: string) {
+  async driverProfileExport(@Query('groupId') groupId?: string, @Query('activity') activity?: string) {
     let memberIds: string[] | null = null;
     if (groupId) {
       memberIds = await this.groups.memberIds(groupId);
@@ -114,7 +159,11 @@ export class OverviewController {
       relations: { user: true, vehicles: true, operatingAreas: true, availability: true },
       order: { createdAt: 'ASC' },
     });
-    const rows = list.map((d) => {
+    const lastDelivery = await this.lastDeliveryDates();
+    const cutoff = shiftDate(barbadosDate(), -30);
+    const activityOf = (id: string) => { const l = lastDelivery.get(id); return !l ? 'never' : l >= cutoff ? 'active' : 'lapsed'; };
+    const filtered = activity && ['active', 'lapsed', 'never'].includes(activity) ? list.filter((d) => activityOf(d.id) === activity) : list;
+    const rows = filtered.map((d) => {
       const v = d.vehicles?.[0];
       return {
         name: d.user?.fullName ?? '',
@@ -136,6 +185,8 @@ export class OverviewController {
         days: Array.from(new Set((d.availability ?? []).map((s) => s.weekday))).sort((a, b) => a - b).join(', '),
         blocks: Array.from(new Set((d.availability ?? []).map((s) => s.block))).join(', '),
         deliveries: d.deliveriesCount ?? 0,
+        activity: activityOf(d.id),
+        lastDeliveryDate: lastDelivery.get(d.id) ?? '',
         avgRating: d.avgRating ?? 0,
         bankName: d.bankName ?? '',
         branchAddress: d.branchAddress ?? '',

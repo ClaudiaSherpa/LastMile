@@ -187,7 +187,13 @@ export const api = {
   // ── registration export: all onboarding data for every driver (admin) ──
   applicationsExport: () => request<{ count: number; rows: any[] }>('/applications/export'),
   // ── driver profile export: full roster incl. banking (admin) ──
-  driverProfileExport: (groupId?: string) => request<{ count: number; rows: any[] }>(`/drivers-export${groupId ? `?groupId=${groupId}` : ''}`),
+  driverProfileExport: (groupId?: string, activity?: string) => {
+    const q = new URLSearchParams();
+    if (groupId) q.set('groupId', groupId);
+    if (activity) q.set('activity', activity);
+    const qs = q.toString();
+    return request<{ count: number; rows: any[] }>(`/drivers-export${qs ? `?${qs}` : ''}`);
+  },
   // ── daily route export (admin + dispatcher) ──
   daySheetExport: (from: string, to: string, driverId?: string, groupId?: string) =>
     request<{ from: string; to: string; count: number; totals: any; rows: any[] }>(
