@@ -8,9 +8,22 @@ import { zernio } from './zernio.client';
 
 const WA_EVENT = 'whatsapp.message';
 
+/** Hook for features that react to inbound texts (e.g. password reset). Return true if handled. */
+export type InboundHandler = (contact: string, text: string) => Promise<boolean>;
+
 @Injectable()
 export class WhatsAppService {
   private readonly logger = new Logger('WhatsApp');
+  private readonly inboundHandlers: InboundHandler[] = [];
+
+  /** Register a handler run on every inbound text (after it is stored). */
+  onInbound(handler: InboundHandler) { this.inboundHandlers.push(handler); }
+
+  private async dispatchInbound(contact: string, text: string) {
+    for (const h of this.inboundHandlers) {
+      try { if (await h(contact, text)) return; } catch (e: any) { this.logger.error(`inbound handler failed: ${e.message}`); }
+    }
+  }
 
   constructor(
     @InjectRepository(WhatsAppMessage) private readonly messages: Repository<WhatsAppMessage>,
@@ -108,6 +121,7 @@ export class WhatsAppService {
       );
       this.realtime.emitOps(WA_EVENT, this.dto(saved));
       this.logger.log(`inbound WhatsApp (Zernio) from ${contact}: ${String(body).slice(0, 60)}`);
+      if (m.text) await this.dispatchInbound(contact, m.text);
       return { received: 1 };
     }
     const statusMap: Record<string, string> = { 'message.delivered': 'delivered', 'message.read': 'read', 'message.failed': 'failed' };
@@ -157,6 +171,7 @@ export class WhatsAppService {
       );
       this.realtime.emitOps(WA_EVENT, this.dto(saved));
       this.logger.log(`inbound WhatsApp from ${contact}: ${body?.slice(0, 60)}`);
+      if (body) await this.dispatchInbound(contact, body);
       received++;
     }
     return { received };

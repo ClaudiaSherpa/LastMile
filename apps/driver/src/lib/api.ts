@@ -70,6 +70,7 @@ export const api = {
     j<any>('/ratings', { method: 'POST', body: JSON.stringify({ token, stars, feedback }) }),
   legal: (type: 'terms' | 'privacy' | 'requirements') => j<{ type: string; version: number; sections: { titleEn: string; titleEs: string; bodyEn: string; bodyEs: string }[]; publishedAt: string }>(`/legal/${type}`),
   forgotPassword: (username: string) => j<any>('/auth/forgot', { method: 'POST', body: JSON.stringify({ username }) }),
+  resetWhatsAppInfo: () => j<{ number: string; digits: string; keyword: string }>('/auth/forgot/whatsapp'),
   getReset: (token: string) => j<{ ok: boolean; name: string }>(`/auth/reset/${token}`),
   resetPassword: (token: string, password: string) => j<any>(`/auth/reset/${token}`, { method: 'POST', body: JSON.stringify({ password }) }),
   documentTypes: () => j<DocType[]>('/document-types'),
@@ -113,6 +114,7 @@ export const api = {
     aj<any>('/tracking/ping', { method: 'POST', body: JSON.stringify({ lat, lng, deliveryId }) }),
   getProfile: () => aj<any>('/driver/profile'),
   updateProfile: (b: any) => aj<any>('/driver/profile', { method: 'PATCH', body: JSON.stringify(b) }),
+  changePassword: (currentPassword: string, newPassword: string) => aj<any>('/auth/change-password', { method: 'POST', body: JSON.stringify({ currentPassword, newPassword }) }),
   // ── driver documents (re-upload / renew after onboarding) ──
   myDocuments: () => aj<any[]>('/driver/documents'),
   uploadMyDocument: async (docKey: string, file: File, dates?: { issueDate?: string; expiryDate?: string }) => {

@@ -33,6 +33,19 @@ export class AuthController {
     return this.auth.requestReset(body?.username);
   }
 
+  /** Where/what drivers WhatsApp to get a temporary password (driver-initiated reset). */
+  @Public()
+  @Get('forgot/whatsapp')
+  forgotWhatsApp() {
+    return this.auth.resetViaWhatsAppInfo();
+  }
+
+  /** Signed-in user changes their own password. */
+  @Post('change-password')
+  changePassword(@CurrentUser() user: JwtPayload, @Body() body: { currentPassword: string; newPassword: string }) {
+    return this.auth.changePassword(user.sub, body?.currentPassword, body?.newPassword);
+  }
+
   @Public()
   @Get('reset/:token')
   getReset(@Param('token') token: string) {

@@ -1,7 +1,9 @@
 import {
   BadRequestException,
   Injectable,
+  Logger,
   NotFoundException,
+  OnModuleInit,
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
@@ -14,13 +16,102 @@ import { User } from '../database/entities';
 import { WhatsAppService } from '../whatsapp/whatsapp.service';
 import { env } from '../config/env';
 
+// Driver-initiated reset: the driver WhatsApps this keyword to the business
+// number (so the 24h window is open and we may reply with free text).
+export const RESET_KEYWORD = 'RESET PASSWORD';
+const RESET_RE = /^\W*(reset(\s*(my\s*)?password)?|restablecer(\s*contrase(ñ|n)a)?)\W*$/i;
+const RESET_COOLDOWN_MS = 5 * 60 * 1000;
+
 @Injectable()
-export class AuthService {
+export class AuthService implements OnModuleInit {
+  private readonly logger = new Logger('Auth');
+  private readonly lastReset = new Map<string, number>(); // phone digits → ms
+
   constructor(
     @InjectRepository(User) private readonly users: Repository<User>,
     private readonly jwt: JwtService,
     private readonly whatsapp: WhatsAppService,
   ) {}
+
+  onModuleInit() {
+    this.whatsapp.onInbound((contact, text) => this.handleWhatsAppReset(contact, text));
+  }
+
+  /** Public info for the "Forgot password" screen. */
+  resetViaWhatsAppInfo() {
+    const number = env.notify.whatsappBusinessNumber;
+    return { number, digits: number.replace(/\D/g, ''), keyword: RESET_KEYWORD };
+  }
+
+  /**
+   * Inbound WhatsApp "RESET PASSWORD": only from a phone registered to an active
+   * account. Sets a random temporary password and replies with it.
+   */
+  async handleWhatsAppReset(contact: string, text: string): Promise<boolean> {
+    if (!RESET_RE.test(text.trim())) return false;
+    const digits = (contact || '').replace(/\D/g, '');
+    if (!digits) return true;
+
+    const last = this.lastReset.get(digits);
+    if (last && Date.now() - last < RESET_COOLDOWN_MS) {
+      await this.whatsapp.send(digits, 'PasarEx: a temporary password was sent a few minutes ago. Please use that one, or try again in 5 minutes.');
+      return true;
+    }
+
+    // match on digits only — stored phones may contain +, spaces or dashes
+    const matches = await this.users
+      .createQueryBuilder('u')
+      .where(`regexp_replace(u.phone, '\\D', '', 'g') = :digits`, { digits })
+      .getMany();
+    const user = matches.length === 1 ? matches[0] : undefined;
+
+    if (!user) {
+      this.logger.warn(`WhatsApp reset from unregistered/ambiguous number ${digits} (${matches.length} matches)`);
+      await this.whatsapp.send(digits, matches.length > 1
+        ? 'PasarEx: we could not reset your password automatically. Please contact PasarEx Ops.'
+        : 'PasarEx: this WhatsApp number is not registered with PasarEx. Please send the message from the mobile number you registered with, or contact PasarEx Ops.');
+      return true;
+    }
+    if (!user.active || !user.passwordHash) {
+      await this.whatsapp.send(digits, 'PasarEx: your account is not active yet, so the password cannot be reset. Please contact PasarEx Ops.');
+      return true;
+    }
+
+    const temp = this.tempPassword();
+    user.passwordHash = await argon2.hash(temp);
+    user.resetToken = null as any;
+    user.resetTokenExpiresAt = null as any;
+    user.refreshTokenHash = null as any; // sign out other sessions
+    await this.users.save(user);
+    this.lastReset.set(digits, Date.now());
+    this.logger.log(`WhatsApp password reset for user ${user.id}`);
+
+    await this.whatsapp.send(
+      digits,
+      `PasarEx: your temporary password is ${temp}\n\nSign in with your mobile number and this password, then change it in Profile → Change password. If you did not request this, contact PasarEx Ops.`,
+      undefined,
+    );
+    return true;
+  }
+
+  /** 10 chars from an unambiguous alphabet (no 0/O/1/l/I). */
+  private tempPassword() {
+    const abc = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+    const bytes = crypto.randomBytes(10);
+    return Array.from(bytes, (b) => abc[b % abc.length]).join('');
+  }
+
+  /** Signed-in user changes their own password (needs the current one). */
+  async changePassword(userId: string, current: string, next: string): Promise<{ ok: true }> {
+    if (!next || next.length < 6) throw new BadRequestException('New password must be at least 6 characters');
+    const user = await this.users.findOne({ where: { id: userId } });
+    if (!user?.passwordHash || !(await argon2.verify(user.passwordHash, current ?? ''))) {
+      throw new BadRequestException('Current password is incorrect');
+    }
+    user.passwordHash = await argon2.hash(next);
+    await this.users.save(user);
+    return { ok: true };
+  }
 
   /**
    * Start a password reset: find the user by phone or email and, if they have a

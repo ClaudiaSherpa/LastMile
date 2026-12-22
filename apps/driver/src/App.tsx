@@ -632,13 +632,9 @@ function DriverLogin({ onDone, onBack }: { onDone: () => void; onBack: () => voi
     try { await api.login(phone.trim(), password); onDone(); } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
   const [showPrivacy, setShowPrivacy] = useState(false);
-  const forgot = async () => {
-    if (!phone.trim()) { setErr(t('Ingresa tu celular primero.', 'Enter your mobile first.')); return; }
-    setErr(''); setNote('');
-    try { await api.forgotPassword(phone.trim()); setNote(t('Te enviamos un enlace por WhatsApp para restablecer tu contraseña.', 'We sent you a WhatsApp link to reset your password.')); }
-    catch (e: any) { setErr(e.message); }
-  };
+  const [showForgot, setShowForgot] = useState(false);
   if (showPrivacy) return <Privacy onBack={() => setShowPrivacy(false)} />;
+  if (showForgot) return <ForgotViaWhatsApp onBack={() => setShowForgot(false)} />;
   return (
     <Phone>
       <div style={{ paddingTop: 54 }}>
@@ -656,10 +652,87 @@ function DriverLogin({ onDone, onBack }: { onDone: () => void; onBack: () => voi
         {err && <div className="badge badge-red" style={{ marginBottom: 12 }}>{err}</div>}
         {note && <div className="badge badge-brand" style={{ marginBottom: 12, whiteSpace: 'normal', height: 'auto', padding: 8 }}>{note}</div>}
         <button className="btn btn-primary btn-lg btn-block" style={{ marginTop: 'auto' }} disabled={busy || !phone || !password}>{busy ? '…' : t('Ingresar', 'Sign in')}</button>
-        <button type="button" onClick={forgot} style={{ display: 'block', margin: '12px auto 0', background: 'none', border: 'none', color: 'var(--ink-500)', fontSize: 13, cursor: 'pointer' }}>{t('¿Olvidaste tu contraseña?', 'Forgot your password?')}</button>
+        <button type="button" onClick={() => setShowForgot(true)} style={{ display: 'block', margin: '12px auto 0', background: 'none', border: 'none', color: 'var(--ink-500)', fontSize: 13, cursor: 'pointer' }}>{t('¿Olvidaste tu contraseña?', 'Forgot your password?')}</button>
         <button type="button" onClick={() => setShowPrivacy(true)} style={{ display: 'block', margin: '8px auto 0', background: 'none', border: 'none', color: 'var(--ink-400)', fontSize: 12, cursor: 'pointer', textDecoration: 'underline' }}>{t('Política de privacidad', 'Privacy policy')}</button>
       </form>
     </Phone>
+  );
+}
+
+// Forgot password: the driver WhatsApps "RESET PASSWORD" to the business number
+// from their registered mobile (driver-initiated, so we may reply with a
+// temporary password — business-initiated messages need a paid template).
+function ForgotViaWhatsApp({ onBack }: { onBack: () => void }) {
+  const { t } = useI18n();
+  const [info, setInfo] = useState<{ number: string; digits: string; keyword: string } | null>(null);
+  const [err, setErr] = useState('');
+  useEffect(() => { api.resetWhatsAppInfo().then(setInfo).catch((e) => setErr(e.message)); }, []);
+  const waLink = info ? `https://wa.me/${info.digits}?text=${encodeURIComponent(info.keyword)}` : '#';
+  const step = (n: number, text: React.ReactNode) => (
+    <div style={{ display: 'flex', gap: 12, marginBottom: 14, alignItems: 'flex-start' }}>
+      <span style={{ flexShrink: 0, width: 26, height: 26, borderRadius: 999, background: 'var(--brand-tint)', color: 'var(--brand-ink)', display: 'grid', placeItems: 'center', fontWeight: 700, fontSize: 13 }}>{n}</span>
+      <div style={{ fontSize: 14, lineHeight: 1.5, color: 'var(--ink-700)' }}>{text}</div>
+    </div>
+  );
+  return (
+    <Phone>
+      <div style={{ paddingTop: 54 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 20px 12px' }}>
+          <button onClick={onBack} style={{ width: 38, height: 38, borderRadius: 10, border: '1px solid var(--line)', background: 'var(--surface)', color: 'var(--ink-700)' }}>‹</button>
+          <span className="display" style={{ fontSize: 17, fontWeight: 600 }}>PasarEx<span style={{ color: 'var(--brand-600)' }}>LM</span></span>
+          <LangToggle />
+        </div>
+      </div>
+      <div style={{ padding: '8px 22px 22px', flex: 1, display: 'flex', flexDirection: 'column' }}>
+        <h1 className="display" style={{ fontSize: 26, margin: '8px 0 4px' }}>{t('Restablecer contraseña', 'Reset password')}</h1>
+        <p style={{ color: 'var(--ink-500)', fontSize: 13.5, margin: '0 0 20px', lineHeight: 1.5 }}>{t('Te enviaremos una contraseña temporal por WhatsApp.', "We'll send you a temporary password on WhatsApp.")}</p>
+        {err && <div className="badge badge-red" style={{ marginBottom: 12 }}>{err}</div>}
+        {step(1, t('Abre WhatsApp en el celular con el que te registraste en PasarEx.', 'Open WhatsApp on the mobile number you registered with PasarEx.'))}
+        {step(2, <>{t('Envía este mensaje', 'Send this message')}: <b className="mono">{info?.keyword ?? 'RESET PASSWORD'}</b> {t('al', 'to')} <b className="mono">{info?.number ?? '…'}</b></>)}
+        {step(3, t('Te responderemos con una contraseña temporal. Inicia sesión con ella y cámbiala en Perfil → Cambiar contraseña.', "We'll reply with a temporary password. Sign in with it, then change it in Profile → Change password."))}
+        <div style={{ fontSize: 12, color: 'var(--ink-500)', background: 'var(--surface-2)', borderRadius: 9, padding: '8px 10px', lineHeight: 1.45 }}>
+          {t('Por seguridad, solo respondemos a números registrados.', 'For security, we only reply to registered numbers.')}
+        </div>
+        <a className="btn btn-primary btn-lg btn-block" href={waLink} target="_blank" rel="noreferrer"
+          style={{ marginTop: 'auto', textAlign: 'center', textDecoration: 'none', pointerEvents: info ? 'auto' : 'none', opacity: info ? 1 : 0.6 }}>
+          {t('Abrir WhatsApp', 'Open WhatsApp')}
+        </a>
+        <button type="button" onClick={onBack} className="btn btn-ghost btn-block" style={{ marginTop: 10 }}>{t('Volver a iniciar sesión', 'Back to sign in')}</button>
+      </div>
+    </Phone>
+  );
+}
+
+// Signed-in driver changes their own password (e.g. after a temporary one).
+function ChangePassword() {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const [cur, setCur] = useState('');
+  const [next, setNext] = useState('');
+  const [again, setAgain] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const save = async () => {
+    setMsg(null);
+    if (next.length < 6) { setMsg({ ok: false, text: t('Mínimo 6 caracteres.', 'At least 6 characters.') }); return; }
+    if (next !== again) { setMsg({ ok: false, text: t('Las contraseñas no coinciden.', "Passwords don't match.") }); return; }
+    setBusy(true);
+    try { await api.changePassword(cur, next); setCur(''); setNext(''); setAgain(''); setMsg({ ok: true, text: t('Contraseña actualizada ✓', 'Password updated ✓') }); }
+    catch (e: any) { setMsg({ ok: false, text: e.message }); } finally { setBusy(false); }
+  };
+  return (
+    <div style={{ marginTop: 18 }}>
+      <button type="button" className="btn btn-ghost btn-block" onClick={() => { setOpen((o) => !o); setMsg(null); }}>🔑 {t('Cambiar contraseña', 'Change password')}</button>
+      {open && (
+        <div style={{ marginTop: 10 }}>
+          <Field label={t('Contraseña actual (o temporal)', 'Current (or temporary) password')}><input className="input" type="password" value={cur} onChange={(e) => setCur(e.target.value)} /></Field>
+          <Field label={t('Nueva contraseña', 'New password')}><input className="input" type="password" value={next} onChange={(e) => setNext(e.target.value)} /></Field>
+          <Field label={t('Repite la nueva contraseña', 'Repeat new password')}><input className="input" type="password" value={again} onChange={(e) => setAgain(e.target.value)} /></Field>
+          {msg && <div className={`badge ${msg.ok ? 'badge-brand' : 'badge-red'}`} style={{ marginBottom: 10, whiteSpace: 'normal', height: 'auto', padding: 8 }}>{msg.text}</div>}
+          <button type="button" className="btn btn-primary btn-block" disabled={busy || !cur || !next} onClick={save}>{busy ? '…' : t('Guardar contraseña', 'Save password')}</button>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -982,6 +1055,7 @@ function DriverProfileEdit({ onBack }: { onBack: () => void }) {
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
             {zones.map((z) => chip((p.zones || []).includes(z.slug), lang === 'es' ? z.nameEs : z.nameEn, () => toggle('zones', z.slug), z.slug))}
           </div>
+          <ChangePassword />
         </>)}
       </div>
       <div style={{ padding: '12px 20px', borderTop: '1px solid var(--line)', background: 'var(--surface)' }}>

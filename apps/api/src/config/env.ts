@@ -44,6 +44,8 @@ export const env = {
     whatsappTransport: process.env.WHATSAPP_PROVIDER ?? (process.env.ZERNIO_API_KEY ? 'zernio' : 'evolution'),
     // shared secret required (as ?token=) on the inbound WhatsApp webhook
     whatsappWebhookToken: process.env.WHATSAPP_WEBHOOK_TOKEN ?? process.env.EVOLUTION_WEBHOOK_TOKEN ?? 'dev-whatsapp-hook',
+    // the business WhatsApp number drivers message to reset their password
+    whatsappBusinessNumber: process.env.WHATSAPP_BUSINESS_NUMBER ?? '+573177347753',
     zernio: {
       baseUrl: process.env.ZERNIO_API_URL ?? 'https://zernio.com/api/v1',
       key: process.env.ZERNIO_API_KEY ?? '',
