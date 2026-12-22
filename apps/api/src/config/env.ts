@@ -40,6 +40,19 @@ export const env = {
     pushProvider: process.env.NOTIFY_PUSH_PROVIDER ?? 'console',
     whatsappProvider: process.env.NOTIFY_WHATSAPP_PROVIDER ?? 'console',
     fcmServerKey: process.env.FCM_SERVER_KEY ?? '',
+    // which WhatsApp transport the Messages module + notifications use
+    whatsappTransport: process.env.WHATSAPP_PROVIDER ?? (process.env.ZERNIO_API_KEY ? 'zernio' : 'evolution'),
+    // shared secret required (as ?token=) on the inbound WhatsApp webhook
+    whatsappWebhookToken: process.env.WHATSAPP_WEBHOOK_TOKEN ?? process.env.EVOLUTION_WEBHOOK_TOKEN ?? 'dev-whatsapp-hook',
+    zernio: {
+      baseUrl: process.env.ZERNIO_API_URL ?? 'https://zernio.com/api/v1',
+      key: process.env.ZERNIO_API_KEY ?? '',
+      // optional — auto-discovered from GET /accounts when empty
+      accountId: process.env.ZERNIO_ACCOUNT_ID ?? '',
+      // approved UTILITY template used when no 24h window is open (single {{1}} = message text)
+      template: process.env.ZERNIO_TEMPLATE ?? 'pasarex_update',
+      templateLang: process.env.ZERNIO_TEMPLATE_LANG ?? 'en',
+    },
     evolution: {
       url: process.env.EVOLUTION_API_URL ?? 'http://159.65.224.135:8080',
       key: process.env.EVOLUTION_API_KEY ?? '',

@@ -33,7 +33,7 @@ export class WhatsAppController {
     return this.whatsapp.list();
   }
 
-  /** Point the Evolution instance at this API's inbound webhook (admin helper). */
+  /** Point the WhatsApp provider (Zernio/Evolution) at this API's inbound webhook (admin helper). */
   @Post('whatsapp/webhook/register')
   @Roles(Role.ADMIN)
   register(@Body() dto: RegisterWebhookDto) {
@@ -41,13 +41,13 @@ export class WhatsAppController {
   }
 
   /**
-   * Inbound webhook Evolution POSTs to on new messages. Public but gated by a
-   * shared ?token= secret (Evolution can't send our JWT).
+   * Inbound webhook Zernio (or Evolution) POSTs to on new messages / status
+   * updates. Public but gated by a shared ?token= secret (providers can't send our JWT).
    */
   @Public()
   @Post('integrations/whatsapp/webhook')
   webhook(@Query('token') token: string, @Body() body: any) {
-    if (token !== env.notify.evolution.webhookToken) throw new UnauthorizedException('Bad webhook token');
+    if (token !== env.notify.whatsappWebhookToken) throw new UnauthorizedException('Bad webhook token');
     return this.whatsapp.handleWebhook(body);
   }
 }

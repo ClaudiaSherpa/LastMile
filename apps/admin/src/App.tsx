@@ -128,7 +128,7 @@ const MAP_ASPECT =
   (BARBADOS.maxLat - BARBADOS.minLat);
 const tierColor: Record<string, string> = { elite: 'var(--brand)', preferente: 'var(--blue)', estandar: 'var(--ink-500)', nuevo: 'var(--amber)' };
 
-const waStatusBadge: Record<string, string> = { sent: 'badge-brand', received: 'badge-blue', failed: 'badge-red', skipped: 'badge-amber' };
+const waStatusBadge: Record<string, string> = { sent: 'badge-brand', delivered: 'badge-brand', read: 'badge-brand', received: 'badge-blue', failed: 'badge-red', skipped: 'badge-amber' };
 
 const STAFF_ROLES: [string, string, string][] = [
   ['dispatcher', 'Despachador', 'Dispatcher'],

@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import { NotificationChannel } from '@sherpa/shared';
 import { NotificationProvider, OutboundMessage } from './provider';
 import { env } from '../config/env';
+import { zernio } from '../whatsapp/zernio.client';
 
 /** Default dev adapter — logs to stdout so the platform runs with no external service. */
 export class ConsoleProvider implements NotificationProvider {
@@ -43,7 +44,7 @@ export class FcmProvider implements NotificationProvider {
   }
 }
 
-/** WhatsApp via Evolution API (env-gated). */
+/** WhatsApp via Zernio (default) or Evolution API (env-gated). */
 export class WhatsappProvider implements NotificationProvider {
   readonly name = 'whatsapp';
   private readonly logger = new Logger('WhatsApp');
@@ -51,6 +52,11 @@ export class WhatsappProvider implements NotificationProvider {
     return channel === NotificationChannel.WHATSAPP || channel === NotificationChannel.SMS;
   }
   async send(message: OutboundMessage): Promise<void> {
+    if (env.notify.whatsappTransport === 'zernio') {
+      const r = await zernio.sendText(message.to, message.body);
+      if (r.status !== 'sent') this.logger.warn(`Zernio ${r.status} → ${message.to}: ${r.error ?? ''}`);
+      return;
+    }
     const { url, key, instance } = env.notify.evolution;
     if (!key) {
       this.logger.warn(`Evolution API key missing; would WhatsApp ${message.to}: ${message.body}`);
