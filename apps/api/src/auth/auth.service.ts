@@ -45,7 +45,7 @@ export class AuthService implements OnModuleInit {
 
   /**
    * Inbound WhatsApp "RESET PASSWORD": only from a phone registered to an active
-   * account. Sets a random temporary password and replies with it.
+   * account. Replies with a one-time reset link (valid 1 hour).
    */
   async handleWhatsAppReset(contact: string, text: string): Promise<boolean> {
     if (!RESET_RE.test(text.trim())) return false;
@@ -54,7 +54,7 @@ export class AuthService implements OnModuleInit {
 
     const last = this.lastReset.get(digits);
     if (last && Date.now() - last < RESET_COOLDOWN_MS) {
-      await this.whatsapp.send(digits, 'PasarEx: a temporary password was sent a few minutes ago. Please use that one, or try again in 5 minutes.');
+      await this.whatsapp.send(digits, 'PasarEx: a reset link was sent a few minutes ago. Please use that one, or try again in 5 minutes.');
       return true;
     }
 
@@ -77,28 +77,22 @@ export class AuthService implements OnModuleInit {
       return true;
     }
 
-    const temp = this.tempPassword();
-    user.passwordHash = await argon2.hash(temp);
-    user.resetToken = null as any;
-    user.resetTokenExpiresAt = null as any;
-    user.refreshTokenHash = null as any; // sign out other sessions
+    // reply with a one-time reset link (1h) — easier to use than a typed temp password
+    const token = crypto.randomBytes(24).toString('hex');
+    user.resetToken = token;
+    user.resetTokenExpiresAt = new Date(Date.now() + 60 * 60 * 1000);
     await this.users.save(user);
     this.lastReset.set(digits, Date.now());
-    this.logger.log(`WhatsApp password reset for user ${user.id}`);
+    this.logger.log(`WhatsApp password reset link for user ${user.id}`);
 
+    const base = env.api.publicBaseUrl.replace(/\/$/, '');
+    const link = `${base}${user.role === Role.DRIVER ? '/' : '/ops'}?reset=${token}`;
     await this.whatsapp.send(
       digits,
-      `PasarEx: your temporary password is ${temp}\n\nSign in with your mobile number and this password, then change it in Profile → Change password. If you did not request this, contact PasarEx Ops.`,
+      `PasarEx: tap the link to set a new password (valid 1 hour):\n\n${link}\n\nIf you did not request this, ignore this message.`,
       undefined,
     );
     return true;
-  }
-
-  /** 10 chars from an unambiguous alphabet (no 0/O/1/l/I). */
-  private tempPassword() {
-    const abc = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
-    const bytes = crypto.randomBytes(10);
-    return Array.from(bytes, (b) => abc[b % abc.length]).join('');
   }
 
   /** Signed-in user changes their own password (needs the current one). */

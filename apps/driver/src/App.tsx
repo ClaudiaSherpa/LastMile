@@ -661,7 +661,7 @@ function DriverLogin({ onDone, onBack }: { onDone: () => void; onBack: () => voi
 
 // Forgot password: the driver WhatsApps "RESET PASSWORD" to the business number
 // from their registered mobile (driver-initiated, so we may reply with a
-// temporary password — business-initiated messages need a paid template).
+// reset link — business-initiated messages need a paid template).
 function ForgotViaWhatsApp({ onBack }: { onBack: () => void }) {
   const { t } = useI18n();
   const [info, setInfo] = useState<{ number: string; digits: string; keyword: string } | null>(null);
@@ -685,11 +685,11 @@ function ForgotViaWhatsApp({ onBack }: { onBack: () => void }) {
       </div>
       <div style={{ padding: '8px 22px 22px', flex: 1, display: 'flex', flexDirection: 'column' }}>
         <h1 className="display" style={{ fontSize: 26, margin: '8px 0 4px' }}>{t('Restablecer contraseña', 'Reset password')}</h1>
-        <p style={{ color: 'var(--ink-500)', fontSize: 13.5, margin: '0 0 20px', lineHeight: 1.5 }}>{t('Te enviaremos una contraseña temporal por WhatsApp.', "We'll send you a temporary password on WhatsApp.")}</p>
+        <p style={{ color: 'var(--ink-500)', fontSize: 13.5, margin: '0 0 20px', lineHeight: 1.5 }}>{t('Te enviaremos un enlace por WhatsApp para crear una nueva contraseña.', "We'll send you a WhatsApp link to set a new password.")}</p>
         {err && <div className="badge badge-red" style={{ marginBottom: 12 }}>{err}</div>}
         {step(1, t('Abre WhatsApp en el celular con el que te registraste en PasarEx.', 'Open WhatsApp on the mobile number you registered with PasarEx.'))}
         {step(2, <>{t('Envía este mensaje', 'Send this message')}: <b className="mono">{info?.keyword ?? 'RESET PASSWORD'}</b> {t('al', 'to')} <b className="mono">{info?.number ?? '…'}</b></>)}
-        {step(3, t('Te responderemos con una contraseña temporal. Inicia sesión con ella y cámbiala en Perfil → Cambiar contraseña.', "We'll reply with a temporary password. Sign in with it, then change it in Profile → Change password."))}
+        {step(3, t('Te responderemos con un enlace. Tócalo y crea tu nueva contraseña (válido 1 hora).', "We'll reply with a link. Tap it and set your new password (valid 1 hour)."))}
         <div style={{ fontSize: 12, color: 'var(--ink-500)', background: 'var(--surface-2)', borderRadius: 9, padding: '8px 10px', lineHeight: 1.45 }}>
           {t('Por seguridad, solo respondemos a números registrados.', 'For security, we only reply to registered numbers.')}
         </div>
@@ -703,7 +703,7 @@ function ForgotViaWhatsApp({ onBack }: { onBack: () => void }) {
   );
 }
 
-// Signed-in driver changes their own password (e.g. after a temporary one).
+// Signed-in driver changes their own password.
 function ChangePassword() {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
@@ -725,7 +725,7 @@ function ChangePassword() {
       <button type="button" className="btn btn-ghost btn-block" onClick={() => { setOpen((o) => !o); setMsg(null); }}>🔑 {t('Cambiar contraseña', 'Change password')}</button>
       {open && (
         <div style={{ marginTop: 10 }}>
-          <Field label={t('Contraseña actual (o temporal)', 'Current (or temporary) password')}><input className="input" type="password" value={cur} onChange={(e) => setCur(e.target.value)} /></Field>
+          <Field label={t('Contraseña actual', 'Current password')}><input className="input" type="password" value={cur} onChange={(e) => setCur(e.target.value)} /></Field>
           <Field label={t('Nueva contraseña', 'New password')}><input className="input" type="password" value={next} onChange={(e) => setNext(e.target.value)} /></Field>
           <Field label={t('Repite la nueva contraseña', 'Repeat new password')}><input className="input" type="password" value={again} onChange={(e) => setAgain(e.target.value)} /></Field>
           {msg && <div className={`badge ${msg.ok ? 'badge-brand' : 'badge-red'}`} style={{ marginBottom: 10, whiteSpace: 'normal', height: 'auto', padding: 8 }}>{msg.text}</div>}
