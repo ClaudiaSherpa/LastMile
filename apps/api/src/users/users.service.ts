@@ -1,17 +1,22 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Not, Repository } from 'typeorm';
+import { In, IsNull, Not, Repository } from 'typeorm';
 import * as argon2 from 'argon2';
 import * as crypto from 'crypto';
 import { Role } from '@sherpa/shared';
-import { User } from '../database/entities';
+import { DriverProfile, User } from '../database/entities';
+import { AuditService } from '../audit/audit.service';
 import { env } from '../config/env';
 
 const STAFF_ROLES = [Role.ADMIN, Role.DISPATCHER, Role.SECURITY_OFFICER];
 
 @Injectable()
 export class UsersService {
-  constructor(@InjectRepository(User) private users: Repository<User>) {}
+  constructor(
+    @InjectRepository(User) private users: Repository<User>,
+    @InjectRepository(DriverProfile) private drivers: Repository<DriverProfile>,
+    private readonly audit: AuditService,
+  ) {}
 
   private opsUrl() {
     return `${env.api.publicBaseUrl.replace(/\/$/, '')}/ops`;
@@ -72,10 +77,51 @@ export class UsersService {
       phone: u.phone,
       email: u.email ?? null,
       role: u.role,
-      status: u.active ? 'active' : 'pending',
+      status: u.disabledAt ? 'disabled' : u.active ? 'active' : 'pending',
+      disabledAt: u.disabledAt ?? null,
+      disabledReason: u.disabledReason ?? null,
       inviteUrl: u.inviteToken ? this.inviteUrl(u.inviteToken) : null,
       createdAt: u.createdAt,
     }));
+  }
+
+  /** Staff users who can be picked as a driver's interviewer (active, not disabled). */
+  async staff() {
+    const rows = await this.users.find({
+      where: { role: In(STAFF_ROLES), active: true, disabledAt: IsNull() },
+      order: { fullName: 'ASC' },
+    });
+    return rows.map((u) => ({ id: u.id, name: u.fullName, role: u.role }));
+  }
+
+  /** Admin: disable sign-in for any user (staff or driver). Existing sessions stop within seconds. */
+  async disable(id: string, actor: { sub: string }, reason?: string) {
+    if (id === actor.sub) throw new BadRequestException('You cannot disable your own access');
+    const user = await this.users.findOne({ where: { id } });
+    if (!user) throw new NotFoundException('User not found');
+    if (user.disabledAt) return { ok: true, disabledAt: user.disabledAt };
+    user.disabledAt = new Date();
+    user.disabledReason = (reason ?? '').trim() || null;
+    user.refreshTokenHash = null as any; // kill refresh — access token is rejected by the JWT guard
+    await this.users.save(user);
+    await this.audit.log({ actorUserId: actor.sub, action: 'user.access_disabled', entity: 'User', entityId: id, after: { role: user.role }, reason: user.disabledReason ?? undefined });
+    return { ok: true, disabledAt: user.disabledAt };
+  }
+
+  /** Admin: restore sign-in. Not allowed for a permanently blocked driver. */
+  async enable(id: string, actor: { sub: string }) {
+    const user = await this.users.findOne({ where: { id } });
+    if (!user) throw new NotFoundException('User not found');
+    if (user.role === Role.DRIVER) {
+      const d = await this.drivers.findOne({ where: { user: { id } } });
+      if (d?.blockedAt) throw new BadRequestException('This driver is permanently blocked; access cannot be restored');
+    }
+    if (!user.disabledAt) return { ok: true };
+    user.disabledAt = null;
+    user.disabledReason = null;
+    await this.users.save(user);
+    await this.audit.log({ actorUserId: actor.sub, action: 'user.access_enabled', entity: 'User', entityId: id });
+    return { ok: true };
   }
 
   /** Admin: revoke a pending (not-yet-accepted) invite. */

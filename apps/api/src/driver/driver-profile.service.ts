@@ -126,7 +126,10 @@ export class DriverProfileService {
     if (admin) {
       if (input.cedula != null) { d.cedula = input.cedula; saveDriver = true; }
       if (typeof input.securityCleared === 'boolean') { d.securityCleared = input.securityCleared; saveDriver = true; }
-      if (typeof input.eligible === 'boolean') { d.eligible = input.eligible; saveDriver = true; }
+      if (typeof input.eligible === 'boolean') {
+        if (input.eligible && d.blockedAt) throw new BadRequestException('This driver is permanently blocked');
+        d.eligible = input.eligible; saveDriver = true;
+      }
       if (input.status != null) { d.status = input.status; saveDriver = true; }
       if (input.rateCardId !== undefined) { d.rateCardId = input.rateCardId || undefined; saveDriver = true; }
     }

@@ -105,10 +105,12 @@ export class ComplianceService {
     const driver = await this.drivers.findOne({ where: { id: driverId }, relations: { user: true } });
     if (!driver) return false;
     const docs = await this.documents.find({ where: { driver: { id: driverId } }, relations: { documentType: true } });
-    const res = computeEligibility(
+    let res = computeEligibility(
       driver.securityCleared,
       docs.map((d) => ({ required: d.documentType.required, status: d.status, expiryDate: d.expiryDate, tracksExpiry: d.documentType.tracksExpiry })),
     );
+    if (driver.blockedAt) res = { eligible: false, reason: 'blocked' };
+    else if (driver.interviewDecision === 'not_eligible') res = { eligible: false, reason: 'interview_not_eligible' };
     if (res.eligible === driver.eligible) return false;
     const wasEligible = driver.eligible;
     driver.eligible = res.eligible;

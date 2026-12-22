@@ -1,8 +1,9 @@
 import { Body, Controller, Get, Param, Patch, Post } from '@nestjs/common';
-import { IsArray, IsBoolean, IsEnum, IsInt, IsOptional, IsString, Max, Min, MinLength, ValidateNested } from 'class-validator';
+import { IsArray, IsBoolean, IsEnum, IsIn, IsInt, IsOptional, IsString, Max, Min, MinLength, ValidateIf, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
-import { DriverStatus, Role } from '@sherpa/shared';
-import { Roles } from '../auth/decorators';
+import { DriverStatus, JwtPayload, Role } from '@sherpa/shared';
+import { CurrentUser, Roles } from '../auth/decorators';
+import { DriverStandingService, InterviewDecision } from './driver-standing.service';
 import { DriverProfileService } from './driver-profile.service';
 
 class VehicleDto {
@@ -25,6 +26,17 @@ class BankingDto {
 
 class SetDriverPasswordDto {
   @IsString() @MinLength(6) password: string;
+}
+
+class InterviewDto {
+  // null clears; undefined leaves unchanged
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() interviewerId?: string | null;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsIn(['eligible', 'not_eligible']) decision?: InterviewDecision | null;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() notes?: string | null;
+}
+
+class BlockDto {
+  @IsString() @MinLength(5) reason: string;
 }
 
 class AdminUpdateDriverDto {
@@ -52,7 +64,7 @@ class AdminUpdateDriverDto {
  */
 @Controller()
 export class DriverAdminController {
-  constructor(private readonly svc: DriverProfileService) {}
+  constructor(private readonly svc: DriverProfileService, private readonly standing: DriverStandingService) {}
 
   @Get('drivers/:id')
   @Roles(Role.ADMIN, Role.SECURITY_OFFICER)
@@ -71,5 +83,25 @@ export class DriverAdminController {
   @Roles(Role.ADMIN, Role.DISPATCHER)
   setPassword(@Param('id') id: string, @Body() dto: SetDriverPasswordDto) {
     return this.svc.setPassword(id, dto.password);
+  }
+
+  // interview record, access + block status
+  @Get('drivers/:id/standing')
+  @Roles(Role.ADMIN, Role.DISPATCHER, Role.SECURITY_OFFICER)
+  getStanding(@Param('id') id: string) {
+    return this.standing.get(id);
+  }
+
+  @Patch('drivers/:id/interview')
+  @Roles(Role.ADMIN, Role.DISPATCHER, Role.SECURITY_OFFICER)
+  setInterview(@Param('id') id: string, @Body() dto: InterviewDto, @CurrentUser() me: JwtPayload) {
+    return this.standing.setInterview(id, me, dto);
+  }
+
+  // permanent block for misconduct — admin only, no unblock route by design
+  @Post('drivers/:id/block')
+  @Roles(Role.ADMIN)
+  block(@Param('id') id: string, @Body() dto: BlockDto, @CurrentUser() me: JwtPayload) {
+    return this.standing.block(id, me, dto.reason);
   }
 }

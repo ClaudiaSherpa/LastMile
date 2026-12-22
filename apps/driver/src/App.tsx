@@ -381,7 +381,7 @@ function Wizard({ appId, token, initialDraft, onSubmitted, onExit }: {
 
   return (
     <Phone>
-      <input ref={fileInput} type="file" accept="image/*,application/pdf" style={{ display: 'none' }} onChange={onFile} />
+      <input ref={fileInput} type="file" accept="image/*,application/pdf,.doc,.docx,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" style={{ display: 'none' }} onChange={onFile} />
       {/* header */}
       <div style={{ paddingTop: 54 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 16px 12px' }}>
@@ -1136,7 +1136,7 @@ function DriverDocuments({ onBack }: { onBack: () => void }) {
             )}
             <label className="btn btn-primary btn-block" style={{ marginTop: 10, cursor: 'pointer', opacity: busy === d.key ? 0.6 : 1 }}>
               {busy === d.key ? '…' : (d.hasFile ? t('Reemplazar archivo', 'Replace file') : t('Subir archivo', 'Upload file'))}
-              <input type="file" accept="image/*,application/pdf" hidden disabled={!!busy}
+              <input type="file" accept="image/*,application/pdf,.doc,.docx,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden disabled={!!busy}
                 onChange={(e) => { onFile(d, e.target.files?.[0]); e.currentTarget.value = ''; }} />
             </label>
           </div>

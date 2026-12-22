@@ -138,6 +138,11 @@ export class OverviewController {
       zones: d.operatingAreas?.map((a) => a.slug),
       lastLng: d.lastLng,
       lastLat: d.lastLat,
+      userId: d.user?.id ?? null,
+      accessDisabled: !!d.user?.disabledAt,
+      blocked: !!d.blockedAt,
+      interviewerId: d.interviewerId ?? null,
+      interviewDecision: d.interviewDecision ?? null,
     };
   }
 

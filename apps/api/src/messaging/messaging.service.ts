@@ -28,6 +28,7 @@ export class MessagingService {
     if (ids.size) {
       const drivers = await this.drivers.find({ where: { id: In([...ids]) }, relations: { user: true } });
       for (const d of drivers) {
+        if (d.blockedAt || d.user?.disabledAt) continue;
         const k = norm(d.user?.phone);
         if (k && !targets.has(k)) targets.set(k, { phone: d.user!.phone!, driverId: d.id, name: d.user?.fullName });
       }
@@ -78,6 +79,7 @@ export class MessagingService {
     let sent = 0, skipped = 0, failed = 0;
     for (const d of drivers) {
       const phone = d.user?.phone;
+      if (d.blockedAt || d.user?.disabledAt) { skipped++; recipients.push({ driverId: d.id, name: d.user?.fullName, phone: phone ?? null, status: 'blocked' }); continue; }
       if (!phone) { skipped++; recipients.push({ driverId: d.id, name: d.user?.fullName, phone: null, status: 'no_phone' }); continue; }
       const res = await this.whatsapp.send(phone, text.trim(), d.id);
       if (res.status === 'sent') sent++; else if (res.status === 'failed') failed++; else skipped++;

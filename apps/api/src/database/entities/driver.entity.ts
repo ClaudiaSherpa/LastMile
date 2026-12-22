@@ -93,6 +93,30 @@ export class DriverProfile {
   @Column({ default: false })
   eligible: boolean;
 
+  // ── interview: who interviewed the driver (a staff user) and their call on eligibility ──
+  @Column({ type: 'uuid', nullable: true })
+  interviewerId?: string | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  interviewedAt?: Date | null;
+
+  // 'eligible' | 'not_eligible' | null (pending)
+  @Column({ type: 'varchar', nullable: true })
+  interviewDecision?: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  interviewNotes?: string | null;
+
+  // ── permanent block for misconduct (admin only; cannot be undone in the app) ──
+  @Column({ type: 'timestamptz', nullable: true })
+  blockedAt?: Date | null;
+
+  @Column({ type: 'text', nullable: true })
+  blockedReason?: string | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  blockedById?: string | null;
+
   @Column({ type: 'double precision', default: 0 })
   score: number;
 

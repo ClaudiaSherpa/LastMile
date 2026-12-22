@@ -209,10 +209,12 @@ export class WorkflowService {
         where: { driver: { id: app.driver.id } },
         relations: { documentType: true },
       });
-      const elig = computeEligibility(
+      let elig = computeEligibility(
         app.driver.securityCleared,
         docs.map((d) => ({ required: d.documentType.required, status: d.status, expiryDate: d.expiryDate, tracksExpiry: d.documentType.tracksExpiry })),
       );
+      if (app.driver.blockedAt) elig = { eligible: false, reason: 'blocked' };
+      else if (app.driver.interviewDecision === 'not_eligible') elig = { eligible: false, reason: 'interview_not_eligible' };
       app.driver.eligible = elig.eligible;
       await this.drivers.save(app.driver);
       await this.audit.log({

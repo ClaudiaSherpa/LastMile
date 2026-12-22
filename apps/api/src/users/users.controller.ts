@@ -1,7 +1,8 @@
 import { Body, Controller, Delete, Get, Param, Post } from '@nestjs/common';
 import { IsEmail, IsEnum, IsOptional, IsString, MinLength } from 'class-validator';
 import { Role } from '@sherpa/shared';
-import { Public, Roles } from '../auth/decorators';
+import { CurrentUser, Public, Roles } from '../auth/decorators';
+import { JwtPayload } from '@sherpa/shared';
 import { UsersService } from './users.service';
 import { AuthService } from '../auth/auth.service';
 
@@ -14,6 +15,9 @@ class AcceptDto {
   @IsOptional() @IsString() lastName?: string;
   @IsOptional() @IsEmail() email?: string;
   @IsString() @MinLength(6) password: string;
+}
+class DisableDto {
+  @IsOptional() @IsString() reason?: string;
 }
 class SetPasswordDto {
   @IsString() @MinLength(6) password: string;
@@ -46,6 +50,25 @@ export class UsersController {
   @Roles(Role.ADMIN)
   list() {
     return this.users.list();
+  }
+
+  // interviewer picker (any staff role can read it)
+  @Get('users/staff')
+  @Roles(Role.ADMIN, Role.DISPATCHER, Role.SECURITY_OFFICER)
+  staff() {
+    return this.users.staff();
+  }
+
+  @Post('users/:id/disable')
+  @Roles(Role.ADMIN)
+  disable(@Param('id') id: string, @Body() dto: DisableDto, @CurrentUser() me: JwtPayload) {
+    return this.users.disable(id, me, dto.reason);
+  }
+
+  @Post('users/:id/enable')
+  @Roles(Role.ADMIN)
+  enable(@Param('id') id: string, @CurrentUser() me: JwtPayload) {
+    return this.users.enable(id, me);
   }
 
   @Delete('users/:id')

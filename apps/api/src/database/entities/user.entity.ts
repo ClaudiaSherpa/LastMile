@@ -52,6 +52,13 @@ export class User {
   @Column({ default: true })
   active: boolean;
 
+  // set by an admin to block sign-in for this user (any role); null = access allowed
+  @Column({ type: 'timestamptz', nullable: true })
+  disabledAt?: Date | null;
+
+  @Column({ type: 'text', nullable: true })
+  disabledReason?: string | null;
+
   @OneToOne(() => DriverProfile, (d) => d.user)
   driverProfile?: DriverProfile;
 

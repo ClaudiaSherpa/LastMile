@@ -75,6 +75,13 @@ export const api = {
   listUsers: () => request<any[]>('/users'),
   inviteUser: (phone: string, role: string) => request<any>('/users/invite', { method: 'POST', body: JSON.stringify({ phone, role }) }),
   revokeUser: (id: string) => request<any>(`/users/${id}`, { method: 'DELETE' }),
+  disableUser: (id: string, reason?: string) => request<any>(`/users/${id}/disable`, { method: 'POST', body: JSON.stringify({ reason }) }),
+  enableUser: (id: string) => request<any>(`/users/${id}/enable`, { method: 'POST' }),
+  staffUsers: () => request<{ id: string; name: string; role: string }[]>('/users/staff'),
+  driverStanding: (id: string) => request<any>(`/drivers/${id}/standing`),
+  setInterview: (id: string, body: { interviewerId?: string | null; decision?: 'eligible' | 'not_eligible' | null; notes?: string | null }) =>
+    request<any>(`/drivers/${id}/interview`, { method: 'PATCH', body: JSON.stringify(body) }),
+  blockDriver: (id: string, reason: string) => request<any>(`/drivers/${id}/block`, { method: 'POST', body: JSON.stringify({ reason }) }),
   getInvite: (token: string) => request<{ phone?: string; role: string }>(`/users/invite/${token}`),
   acceptInvite: (token: string, body: { firstName: string; lastName: string; email?: string; password: string }) =>
     request<any>(`/users/invite/${token}/accept`, { method: 'POST', body: JSON.stringify(body) }),

@@ -173,6 +173,17 @@ export class OnboardingService {
     if (missing.length) throw new BadRequestException(`Missing required documents: ${missing.join(', ')}`);
     if (!draft.vehicle) throw new BadRequestException('Vehicle type required');
 
+    // a permanently blocked driver can't come back under a new phone number with the same ID
+    const cedula = String(draft.cedula ?? '').trim();
+    if (cedula) {
+      const blocked = await this.drivers
+        .createQueryBuilder('d')
+        .where('d.blockedAt IS NOT NULL')
+        .andWhere('lower(trim(d.cedula)) = lower(:c)', { c: cedula })
+        .getCount();
+      if (blocked) throw new BadRequestException('We cannot accept this application. Please contact PasarEx.');
+    }
+
     const workflow = await this.workflows.findOne({
       where: { active: true },
       relations: { stages: true },

@@ -464,8 +464,18 @@ function UsersManager() {
   const [pwValue, setPwValue] = useState('');
   const [pwBusy, setPwBusy] = useState(false);
   const [pwErr, setPwErr] = useState('');
+  const [meId, setMeId] = useState('');
   const load = () => api.listUsers().then(setRows).catch(() => setRows([]));
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); api.me().then((m) => setMeId(m.sub)).catch(() => {}); }, []);
+  const disable = async (u: any) => {
+    const reason = window.prompt(t(`Deshabilitar el acceso de ${u.name || u.phone}. Motivo (opcional):`, `Disable access for ${u.name || u.phone}. Reason (optional):`), '');
+    if (reason === null) return;
+    try { await api.disableUser(u.id, reason.trim() || undefined); await load(); } catch (e: any) { setNote(e.message); }
+  };
+  const enable = async (u: any) => {
+    if (!window.confirm(t(`¿Restablecer el acceso de ${u.name || u.phone}?`, `Restore access for ${u.name || u.phone}?`))) return;
+    try { await api.enableUser(u.id); await load(); } catch (e: any) { setNote(e.message); }
+  };
   const roleLabel = (r: string) => { const m = STAFF_ROLES.find((x) => x[0] === r); return m ? t(m[1], m[2]) : r; };
   const copy = (txt: string) => { navigator.clipboard?.writeText(txt).then(() => { setNote(t('Enlace copiado', 'Link copied')); setTimeout(() => setNote(''), 1800); }).catch(() => {}); };
 
@@ -537,7 +547,10 @@ function UsersManager() {
                     <div className="mono" style={{ fontSize: 11, color: 'var(--ink-500)' }}>{u.phone}{u.email ? ` · ${u.email}` : ''}</div>
                   </td>
                   <td style={{ padding: '12px 16px' }}>{roleLabel(u.role)}</td>
-                  <td style={{ padding: '12px 16px' }}><span className={`badge ${u.status === 'active' ? 'badge-brand' : 'badge-amber'}`}>{u.status === 'active' ? t('activo', 'active') : t('pendiente', 'pending')}</span></td>
+                  <td style={{ padding: '12px 16px' }}>
+                    <span className={`badge ${u.status === 'active' ? 'badge-brand' : u.status === 'disabled' ? 'badge-red' : 'badge-amber'}`}>{u.status === 'active' ? t('activo', 'active') : u.status === 'disabled' ? t('deshabilitado', 'disabled') : t('pendiente', 'pending')}</span>
+                    {u.status === 'disabled' && u.disabledReason && <div style={{ fontSize: 11, color: 'var(--ink-500)', marginTop: 3, maxWidth: 220 }}>{u.disabledReason}</div>}
+                  </td>
                   <td style={{ padding: '12px 16px', textAlign: 'right', whiteSpace: 'nowrap' }}>
                     {u.status === 'pending' && u.inviteUrl && (
                       <button className="btn btn-ghost" style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => copy(u.inviteUrl)}>{t('Copiar enlace', 'Copy link')}</button>
@@ -545,7 +558,11 @@ function UsersManager() {
                     {u.status === 'active' && (<>
                       <button className="btn btn-ghost" style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => openSetPw(u)}>{t('Cambiar contraseña', 'Set password')}</button>
                       <button className="btn btn-ghost" style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => resetPw(u)}>{t('Enviar enlace', 'Send link')}</button>
+                      {u.id !== meId && <button className="btn btn-ghost" style={{ padding: '4px 10px', fontSize: 12, color: 'var(--red-ink, #d9342b)' }} onClick={() => disable(u)}>{t('Deshabilitar', 'Disable')}</button>}
                     </>)}
+                    {u.status === 'disabled' && (
+                      <button className="btn btn-ghost" style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => enable(u)}>{t('Habilitar', 'Enable')}</button>
+                    )}
                     {u.status === 'pending' && (
                       <button className="btn btn-ghost" style={{ padding: '4px 10px', fontSize: 12, color: 'var(--red-ink, #d9342b)' }} onClick={() => revoke(u)}>✕</button>
                     )}
@@ -2051,6 +2068,8 @@ function DriverStatsPanel({ driverId, name, sub, role, onClose, onSaved }: { dri
         </div>
       )}
 
+      <DriverStanding driverId={driverId} role={role} onChanged={() => onSaved?.()} />
+
       <div className="eyebrow" style={{ margin: '16px 0 8px' }}>{t('Entregas', 'Deliveries')}</div>
       {err && <div className="badge badge-red">{t('No se pudo cargar', 'Failed to load')}</div>}
       {!stats && !err && <div style={{ color: 'var(--ink-500)', fontSize: 13 }}>…</div>}
@@ -2197,6 +2216,135 @@ function DriverStatsPanel({ driverId, name, sub, role, onClose, onSaved }: { dri
           onSaved={() => { setEditOpen(false); setReload((x) => x + 1); onSaved?.(); }} />
       )}
     </div>
+  );
+}
+
+// Interview record + access / permanent block for one driver (inside DriverStatsPanel).
+function DriverStanding({ driverId, role, onChanged }: { driverId: string; role?: string; onChanged?: () => void }) {
+  const { t } = useI18n();
+  const [st, setSt] = useState<any>(null);
+  const [staff, setStaff] = useState<{ id: string; name: string; role: string }[]>([]);
+  const [meId, setMeId] = useState('');
+  const [notes, setNotes] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState('');
+  const [blockOpen, setBlockOpen] = useState(false);
+  const [blockReason, setBlockReason] = useState('');
+  const [blockConfirm, setBlockConfirm] = useState('');
+  const isAdmin = role === 'admin';
+  const isStaff = role === 'admin' || role === 'dispatcher' || role === 'security_officer';
+
+  const load = useCallback(() => {
+    api.driverStanding(driverId).then((s) => { setSt(s); setNotes(s.interview?.notes ?? ''); }).catch(() => setSt(null));
+  }, [driverId]);
+  useEffect(() => {
+    setSt(null); setNote(''); setBlockOpen(false); setBlockReason(''); setBlockConfirm('');
+    load();
+  }, [load]);
+  useEffect(() => {
+    if (!isStaff) return;
+    api.staffUsers().then(setStaff).catch(() => {});
+    api.me().then((m) => setMeId(m.sub)).catch(() => {});
+  }, [isStaff]);
+
+  if (!isStaff || !st) return null;
+  const iv = st.interview || {};
+  const canDecide = !st.blocked && !!iv.interviewerId && (isAdmin || iv.interviewerId === meId);
+  const run = async (fn: () => Promise<any>, ok?: string) => {
+    setBusy(true); setNote('');
+    try { const r = await fn(); if (r?.driverId) { setSt(r); setNotes(r.interview?.notes ?? ''); } else load(); if (ok) setNote(ok); onChanged?.(); }
+    catch (e: any) { setNote(e.message); } finally { setBusy(false); }
+  };
+  const setInterviewer = (id: string) => run(() => api.setInterview(driverId, { interviewerId: id || null }));
+  const decide = (decision: 'eligible' | 'not_eligible') => {
+    const msg = decision === 'eligible' ? t('¿Marcar al conductor como ELEGIBLE?', 'Mark this driver as ELIGIBLE?') : t('¿Marcar al conductor como NO ELEGIBLE?', 'Mark this driver as NOT ELIGIBLE?');
+    if (!window.confirm(msg)) return;
+    run(() => api.setInterview(driverId, { decision, notes: notes.trim() || null }), t('Resultado guardado ✓', 'Result saved ✓'));
+  };
+  const saveNotes = () => run(() => api.setInterview(driverId, { notes: notes.trim() || null }), t('Notas guardadas ✓', 'Notes saved ✓'));
+  const toggleAccess = () => {
+    if (!st.userId) return;
+    if (st.access.disabled) {
+      if (!window.confirm(t('¿Restablecer el acceso del conductor?', "Restore the driver's access?"))) return;
+      run(() => api.enableUser(st.userId), t('Acceso restablecido ✓', 'Access restored ✓'));
+    } else {
+      const reason = window.prompt(t('Deshabilitar el acceso del conductor. Motivo (opcional):', "Disable the driver's access. Reason (optional):"), '');
+      if (reason === null) return;
+      run(() => api.disableUser(st.userId, reason.trim() || undefined), t('Acceso deshabilitado ✓', 'Access disabled ✓'));
+    }
+  };
+  const doBlock = () => run(async () => { const r = await api.blockDriver(driverId, blockReason.trim()); setBlockOpen(false); return r; }, t('Conductor bloqueado', 'Driver blocked'));
+  const when = (iso?: string) => (iso ? new Date(iso).toLocaleString() : '');
+  const decisionBadge = iv.decision === 'eligible'
+    ? <span className="badge badge-brand">{t('Elegible', 'Eligible')}</span>
+    : iv.decision === 'not_eligible'
+    ? <span className="badge badge-red">{t('No elegible', 'Not eligible')}</span>
+    : <span className="badge badge-gray">{t('Pendiente', 'Pending')}</span>;
+
+  return (
+    <>
+      {st.blocked && (
+        <div style={{ marginTop: 12, padding: 10, borderRadius: 10, background: 'var(--red-tint, #fdecea)', border: '1px solid var(--red-ink, #d9342b)' }}>
+          <div style={{ fontWeight: 700, fontSize: 13, color: 'var(--red-ink, #d9342b)' }}>⛔ {t('Bloqueado permanentemente', 'Permanently blocked')}</div>
+          <div style={{ fontSize: 12.5, marginTop: 3 }}>{st.blocked.reason}</div>
+          <div className="mono" style={{ fontSize: 10.5, color: 'var(--ink-500)', marginTop: 3 }}>{when(st.blocked.at)}{st.blocked.by ? ` · ${st.blocked.by}` : ''}</div>
+        </div>
+      )}
+      {!st.blocked && st.access.disabled && (
+        <div style={{ marginTop: 12, padding: 10, borderRadius: 10, background: 'var(--surface-2)', border: '1px solid var(--line)' }}>
+          <div style={{ fontWeight: 600, fontSize: 13 }}>🔒 {t('Acceso deshabilitado', 'Access disabled')}</div>
+          {st.access.reason && <div style={{ fontSize: 12.5, marginTop: 3 }}>{st.access.reason}</div>}
+          <div className="mono" style={{ fontSize: 10.5, color: 'var(--ink-500)', marginTop: 3 }}>{when(st.access.disabledAt)}</div>
+        </div>
+      )}
+
+      <div className="eyebrow" style={{ margin: '16px 0 8px', display: 'flex', alignItems: 'center', gap: 8 }}>{t('Entrevista', 'Interview')} {decisionBadge}</div>
+      <label className="field-label">{t('Entrevistador', 'Interviewer')}</label>
+      <select className="input" value={iv.interviewerId || ''} disabled={busy || !!st.blocked} onChange={(e) => setInterviewer(e.target.value)} style={{ width: '100%', marginBottom: 6 }}>
+        <option value="">{t('— sin asignar —', '— not assigned —')}</option>
+        {iv.interviewerId && !staff.some((u) => u.id === iv.interviewerId) && <option value={iv.interviewerId}>{iv.interviewerName || iv.interviewerId}</option>}
+        {staff.map((u) => <option key={u.id} value={u.id}>{u.name}{u.id === meId ? ` (${t('yo', 'me')})` : ''}</option>)}
+      </select>
+      {iv.decidedAt && <div className="mono" style={{ fontSize: 10.5, color: 'var(--ink-500)', marginBottom: 6 }}>{t('Decidido', 'Decided')} {when(iv.decidedAt)}{iv.interviewerName ? ` · ${iv.interviewerName}` : ''}</div>}
+      {canDecide ? (
+        <>
+          <textarea className="textarea" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder={t('Notas de la entrevista…', 'Interview notes…')} style={{ width: '100%', marginBottom: 6 }} />
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button className="btn btn-primary" style={{ flex: 1, padding: '6px 8px', fontSize: 12.5 }} disabled={busy} onClick={() => decide('eligible')}>✓ {t('Elegible', 'Eligible')}</button>
+            <button className="btn btn-ghost" style={{ flex: 1, padding: '6px 8px', fontSize: 12.5, color: 'var(--red-ink, #d9342b)' }} disabled={busy} onClick={() => decide('not_eligible')}>✕ {t('No elegible', 'Not eligible')}</button>
+          </div>
+          {notes.trim() !== (iv.notes ?? '') && <button className="btn btn-ghost btn-block" style={{ marginTop: 6, fontSize: 12 }} disabled={busy} onClick={saveNotes}>{t('Guardar notas', 'Save notes')}</button>}
+        </>
+      ) : (
+        <>
+          {iv.notes && <div style={{ fontSize: 12.5, whiteSpace: 'pre-wrap', background: 'var(--surface-2)', padding: 8, borderRadius: 8 }}>{iv.notes}</div>}
+          {iv.interviewerId && !st.blocked && <div style={{ fontSize: 11, color: 'var(--ink-500)', marginTop: 4 }}>{t('Solo el entrevistador asignado puede decidir la elegibilidad.', 'Only the assigned interviewer can decide eligibility.')}</div>}
+        </>
+      )}
+
+      {isAdmin && !st.blocked && (
+        <>
+          <div className="eyebrow" style={{ margin: '16px 0 8px' }}>{t('Acceso', 'Access')}</div>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {st.userId && <button className="btn btn-ghost" style={{ padding: '5px 12px', fontSize: 12.5 }} disabled={busy} onClick={toggleAccess}>{st.access.disabled ? `🔓 ${t('Habilitar acceso', 'Enable access')}` : `🔒 ${t('Deshabilitar acceso', 'Disable access')}`}</button>}
+            <button className="btn btn-ghost" style={{ padding: '5px 12px', fontSize: 12.5, color: 'var(--red-ink, #d9342b)' }} disabled={busy} onClick={() => { setBlockOpen((o) => !o); setBlockConfirm(''); }}>⛔ {t('Bloquear permanentemente', 'Block permanently')}</button>
+          </div>
+          {blockOpen && (
+            <div style={{ marginTop: 10, padding: 12, borderRadius: 10, border: '1px solid var(--red-ink, #d9342b)' }}>
+              <div style={{ fontSize: 12, color: 'var(--ink-600)', marginBottom: 8 }}>
+                {t('Por mala conducta. El conductor pierde el acceso, queda no elegible y no podrá volver a registrarse con el mismo documento. No se puede deshacer.',
+                   'For misconduct. The driver loses access, becomes ineligible and cannot re-register with the same ID. This cannot be undone.')}
+              </div>
+              <textarea className="textarea" rows={2} value={blockReason} onChange={(e) => setBlockReason(e.target.value)} placeholder={t('Motivo (obligatorio)…', 'Reason (required)…')} style={{ width: '100%', marginBottom: 6 }} />
+              <input className="input mono" value={blockConfirm} onChange={(e) => setBlockConfirm(e.target.value)} placeholder={t('Escribe BLOCK para confirmar', 'Type BLOCK to confirm')} style={{ width: '100%', marginBottom: 8 }} />
+              <button className="btn btn-block" style={{ background: 'var(--red-ink, #d9342b)', color: '#fff' }}
+                disabled={busy || blockReason.trim().length < 5 || blockConfirm.trim().toUpperCase() !== 'BLOCK'} onClick={doBlock}>{busy ? '…' : t('Bloquear conductor', 'Block driver')}</button>
+            </div>
+          )}
+        </>
+      )}
+      {note && <div style={{ fontSize: 12, color: 'var(--ink-600)', marginTop: 8 }}>{note}</div>}
+    </>
   );
 }
 
@@ -2913,6 +3061,9 @@ function Drivers({ role }: { role?: string }) {
                   background: sel?.id === d.id ? 'var(--brand-tint)' : undefined }}>
                 <td style={{ padding: '12px 16px', fontWeight: 600 }}>{d.name}
                   <div className="mono" style={{ fontSize: 11, color: 'var(--ink-500)', fontWeight: 400 }}>{d.plate}{d.phone ? ` · ${d.phone}` : ''}</div>
+                  {(d.blocked || d.accessDisabled) && (
+                    <span className="badge badge-red" style={{ fontSize: 10, marginTop: 3 }}>{d.blocked ? `⛔ ${t('Bloqueado', 'Blocked')}` : `🔒 ${t('Sin acceso', 'Access disabled')}`}</span>
+                  )}
                   {(groupsByDriver[d.id] || []).length > 0 && (
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 3 }}>
                       {(groupsByDriver[d.id] || []).map((g: any) => <span key={g.id} className="badge badge-blue" style={{ fontSize: 10 }}>{g.name}</span>)}

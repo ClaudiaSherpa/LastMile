@@ -72,6 +72,11 @@ export class AuthService implements OnModuleInit {
         : 'PasarEx: this WhatsApp number is not registered with PasarEx. Please send the message from the mobile number you registered with, or contact PasarEx Ops.');
       return true;
     }
+    if (user.disabledAt) {
+      this.logger.warn(`WhatsApp reset refused for disabled user ${user.id}`);
+      await this.whatsapp.send(digits, 'PasarEx: access to this account has been disabled. Please contact PasarEx Ops.');
+      return true;
+    }
     if (!user.active || !user.passwordHash) {
       await this.whatsapp.send(digits, 'PasarEx: your account is not active yet, so the password cannot be reset. Please contact PasarEx Ops.');
       return true;
@@ -186,6 +191,8 @@ export class AuthService implements OnModuleInit {
     }
     const ok = await argon2.verify(user.passwordHash, password);
     if (!ok) throw new UnauthorizedException('Invalid credentials');
+    // only revealed after a correct password, so it doesn't leak which accounts exist
+    if (user.disabledAt) throw new UnauthorizedException('Access to this account has been disabled. Please contact PasarEx Ops.');
     return user;
   }
 
@@ -220,7 +227,7 @@ export class AuthService implements OnModuleInit {
       where: { id: userId },
       relations: { driverProfile: true },
     });
-    if (!user || !user.refreshTokenHash) throw new UnauthorizedException();
+    if (!user || !user.refreshTokenHash || user.disabledAt) throw new UnauthorizedException();
     const ok = await argon2.verify(user.refreshTokenHash, refreshToken);
     if (!ok) throw new UnauthorizedException();
     return this.issueTokens(user);
